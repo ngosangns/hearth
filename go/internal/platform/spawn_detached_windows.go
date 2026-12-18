@@ -16,6 +16,7 @@ func SpawnDetached(exe string, argv []string, cwd string) error {
 	if cwd != "" {
 		command.Dir = cwd
 	}
+	command.Env = DetachedEnviron(os.Environ())
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := command.Start(); err != nil {
 		return err
