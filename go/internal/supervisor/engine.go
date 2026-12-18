@@ -426,7 +426,18 @@ func (s *ProcessSupervisor) Reconcile() {
 	}
 }
 
+// reconcileLive runs under the service's queue, but snap was read before the
+// queue was taken: Reconcile walks every service in turn, and a start or
+// restart can run for this one in between. Acting on that older row recorded
+// the previous process as gone over the new one, writing the old generation
+// back (`failed`, then `orphaned` beside an identity of the next generation —
+// a row no stop or start could leave). Only the row as it is now is reconciled.
 func (s *ProcessSupervisor) reconcileLive(snap state.ServiceLifecycleState) {
+	current := s.state(snap.ServiceID)
+	if !sameReconcileRow(current, &snap) {
+		return
+	}
+	snap = *current
 	id := snap.ServiceID
 	identity := snap.Identity
 	switch insp := s.options.Process.Inspect(identity); insp.Kind {
@@ -479,6 +490,17 @@ func (s *ProcessSupervisor) reconcileLive(snap state.ServiceLifecycleState) {
 	token := s.currentToken(id)
 	s.armAdoptedWatch(id, *updated, profile.Command, snap.Generation, token)
 	_ = s.readiness(id, &profile, snap.Generation, updated, token, nil, true)
+}
+
+func sameReconcileRow(current, snap *state.ServiceLifecycleState) bool {
+	if current == nil || current.Identity == nil || snap.Identity == nil {
+		return false
+	}
+	return current.Generation == snap.Generation &&
+		current.ActualState == snap.ActualState &&
+		current.Identity.Generation == snap.Identity.Generation &&
+		current.Identity.PidValue() == snap.Identity.PidValue() &&
+		current.Identity.StartIdentityValue() == snap.Identity.StartIdentityValue()
 }
 
 func (s *ProcessSupervisor) markGone(id string, snap state.ServiceLifecycleState) {

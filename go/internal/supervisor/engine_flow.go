@@ -696,7 +696,7 @@ func (s *ProcessSupervisor) trackSpawned(serviceID string, command catalog.Servi
 				return
 			}
 			if !identity.IsDocker() {
-				if snap := s.options.Process.ProcessTree(identity.PidValue(), identity.StartIdentityValue()); snap.Kind == SnapshotPresent {
+				if snap := s.sampleTree(identity); snap.Kind == SnapshotPresent {
 					s.recordTreeSample(a.lastTree, snap.Entries)
 				}
 			}
@@ -740,6 +740,15 @@ func (s *ProcessSupervisor) armAdoptedWatch(serviceID string, identity state.Pro
 			if !still {
 				return
 			}
+			// A posix leader found in the shared table sample is alive, so the
+			// per-service `ps -p` is only needed when the sample misses it.
+			if !identity.IsDocker() {
+				if snap := s.sampleTree(identity); snap.Kind == SnapshotPresent {
+					s.recordTreeSample(a.lastTree, snap.Entries)
+					time.Sleep(treeSampleInterval)
+					continue
+				}
+			}
 			switch insp := s.options.Process.Inspect(&identity); insp.Kind {
 			case InspectionUnknown:
 			case InspectionGone:
@@ -750,15 +759,23 @@ func (s *ProcessSupervisor) armAdoptedWatch(serviceID string, identity state.Pro
 					s.finishAdopted(serviceID, identity, a, generation, token)
 					return
 				}
-				if !identity.IsDocker() {
-					if snap := s.options.Process.ProcessTree(identity.PidValue(), identity.StartIdentityValue()); snap.Kind == SnapshotPresent {
-						s.recordTreeSample(a.lastTree, snap.Entries)
-					}
-				}
 			}
 			time.Sleep(treeSampleInterval)
 		}
 	}()
+}
+
+// treeSampler is implemented by adapters that can answer a background tree
+// sample from a shared, slightly older process table.
+type treeSampler interface {
+	SampleProcessTree(leaderPID int64, leaderStartIdentity string) ProcessTreeSnapshot
+}
+
+func (s *ProcessSupervisor) sampleTree(identity state.ProcessIdentity) ProcessTreeSnapshot {
+	if sampler, ok := s.options.Process.(treeSampler); ok {
+		return sampler.SampleProcessTree(identity.PidValue(), identity.StartIdentityValue())
+	}
+	return s.options.Process.ProcessTree(identity.PidValue(), identity.StartIdentityValue())
 }
 
 func (s *ProcessSupervisor) finishAdopted(serviceID string, identity state.ProcessIdentity, a *activeProc, generation, token uint64) {

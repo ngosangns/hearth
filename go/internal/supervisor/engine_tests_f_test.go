@@ -219,3 +219,34 @@ func TestASharedServerBinaryIsNotADuplicateOfAnotherService(t *testing.T) {
 		}
 	}
 }
+
+// Reconcile reads every row first and then takes each service's queue in
+// turn, so a restart can run between the read and the reconcile. The stale
+// row (the previous process, now gone) must not be written over the new one.
+func TestReconcileOfAStaleRowLeavesTheRestartedServiceAlone(t *testing.T) {
+	h := buildHarness(oneServiceCatalog(argvVerified("api", catalog.ReadinessSpec{Kind: "tcp", Port: port(8080)})))
+	h.probes.setTCPReady(8080, true)
+	if err := h.supervisor.Start("api", nil); err != nil {
+		t.Fatal(err)
+	}
+	stale := *h.host.stateOf("api")
+	if err := h.supervisor.Restart("api", nil); err != nil {
+		t.Fatal(err)
+	}
+	fresh := *h.host.stateOf("api")
+	if fresh.Generation == stale.Generation {
+		t.Fatalf("restart kept generation %d", fresh.Generation)
+	}
+	h.supervisor.queues.Run("api", func() { h.supervisor.reconcileLive(stale) })
+	st := h.host.stateOf("api")
+	if st.ActualState != state.ActualReady || st.Generation != fresh.Generation {
+		t.Fatalf("stale reconcile rewrote the row: %s generation %d (want ready %d), error %v",
+			st.ActualState, st.Generation, fresh.Generation, st.Error)
+	}
+	if err := h.supervisor.Status("api"); err != nil {
+		t.Fatal(err)
+	}
+	if h.host.stateOf("api").ActualState != state.ActualReady {
+		t.Fatalf("state %s", h.host.stateOf("api").ActualState)
+	}
+}

@@ -254,6 +254,47 @@ func systemProcessTree(leaderPID int64, leaderStartIdentity string) ProcessTreeS
 	return PresentSnapshot(tree)
 }
 
+// processTableSample is the one `ps` table every background tree sampler
+// shares. Each tracked service used to read the whole table on its own every
+// treeSampleInterval, so a project with a dozen services forked `ps` ~60 times
+// a second and the daemon alone used ~20% of a core. Samplers only need a
+// recent view (a tree that changed in the last few hundred ms is caught on the
+// next tick), so one read serves every caller for sampleTableMaxAge; callers
+// that arrive while a read is running wait for it instead of starting another.
+// Stop and signal paths keep using systemProcessTree, which always reads fresh.
+var processTableSample struct {
+	mu   sync.Mutex
+	at   time.Time
+	ok   bool
+	rows []PsTreeRow
+}
+
+const sampleTableMaxAge = 400 * time.Millisecond
+
+func sampledProcessTree(leaderPID int64, leaderStartIdentity string) ProcessTreeSnapshot {
+	t := &processTableSample
+	t.mu.Lock()
+	if t.at.IsZero() || time.Since(t.at) >= sampleTableMaxAge {
+		code, stdout := captureCommand([]string{"ps", "-Ao", "pid=,ppid=,pgid=,lstart="})
+		t.ok = code == 0
+		t.rows = nil
+		if t.ok {
+			t.rows = ParsePsTreeRows(stdout)
+		}
+		t.at = time.Now()
+	}
+	ok, rows := t.ok, t.rows
+	t.mu.Unlock()
+	if !ok {
+		return UnknownSnapshot()
+	}
+	tree := BuildProcessTree(rows, leaderPID, leaderStartIdentity)
+	if len(tree) == 0 {
+		return AbsentSnapshot()
+	}
+	return PresentSnapshot(tree)
+}
+
 // systemLiveStartIdentities is pid -> lstart for every live process — see
 // ProcessAdapter.LiveStartIdentities. nil when `ps` could not be read.
 func systemLiveStartIdentities() map[int64]string {
@@ -1130,6 +1171,12 @@ func (a *DefaultProcessAdapter) SignalPID(pid int64, expectedStartIdentity strin
 
 func (a *DefaultProcessAdapter) ProcessTree(leaderPID int64, leaderStartIdentity string) ProcessTreeSnapshot {
 	return systemProcessTree(leaderPID, leaderStartIdentity)
+}
+
+// SampleProcessTree is ProcessTree for the background samplers: it may answer
+// from a table read up to sampleTableMaxAge ago, shared by every service.
+func (a *DefaultProcessAdapter) SampleProcessTree(leaderPID int64, leaderStartIdentity string) ProcessTreeSnapshot {
+	return sampledProcessTree(leaderPID, leaderStartIdentity)
 }
 
 func (a *DefaultProcessAdapter) LiveStartIdentities() map[int64]string {
