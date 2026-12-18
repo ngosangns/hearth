@@ -159,7 +159,12 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
   the adopt.
 - `spawnDetached` starts `_spawn1`, which starts `_spawn2` and exits; `_spawn2` runs the manager in
   the foreground — the double hop keeps the long-lived daemon out of a GUI client's macOS coalition,
-  so quitting the window does not stop it. Each hop uses `Setpgid` and a background `Wait`;
+  so quitting the window does not stop it. Each hop uses `Setsid` (own session, no controlling
+  terminal) and a background `Wait`, and drops the caller's session-scoped environment
+  (`platform.DetachedEnviron`: `ORCA_*`, `KIRO_SESSION_ID`, `TMUX`, …; `env.ResolveBaseEnvironment`
+  drops them for services too). Orca kills every process tagged with an agent relay's
+  `ORCA_PROVIDER_TREE` when that agent ends, so an inherited tag killed the daemon (`shutdown:
+  signal`) and its services whenever the agent that ran `ensure`/`restart` finished.
   `platform.IsPIDAlive` must reap our exited children and treat any other zombie as dead, or
   `manager restart` sits on "restarting daemon…" for the 300s stop timeout and `ClaimLock` spins.
   Never weaken a *running* pid into "dead" because a health check timed out.
