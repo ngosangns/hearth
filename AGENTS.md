@@ -208,6 +208,14 @@ restarter is still alive while it waits), and an HTTP shutdown logs `shutdown re
   cursor is unusable, so the reply is the resync snapshot). The SSE stream copies that replay and
   registers the listener under the same lock, holding live events until snapshot frames are queued;
   a reset does not subscribe. Backpressure stays 64 frames.
+- `Reconcile` reads every row first, then takes each service's queue in turn; a start/restart can
+  run in between. Work under the queue must re-read the row (`reconcileLive` → `sameReconcileRow`)
+  — acting on the earlier snapshot wrote the dead previous generation over the new one (`failed`,
+  then `orphaned` beside a next-generation identity that no stop/start could clear).
+- Background tree samplers (`trackSpawned`, `armAdoptedWatch`, every 200 ms per service) share one
+  `ps` table read (`sampledProcessTree`, ≤400 ms old); an adopted posix leader seen there skips its
+  own `ps -p`. Stop/signal paths still read fresh (`ProcessTree`). Per-service reads were ~60 `ps`/s
+  and ~20% CPU for a dozen services.
 - **SSE is invalidation, not the source of truth for service rows.** `GET /v1/services` is
   authoritative; `service.lifecycle`, `manager.catalog-reloaded`, and
   `operation.accepted`/`operation.updated` only nudge a re-fetch, `service.log` only refreshes the
