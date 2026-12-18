@@ -8,8 +8,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/ngosangns/hearth/go/internal/catalog"
 	"github.com/ngosangns/hearth/go/internal/cli"
@@ -17,6 +19,7 @@ import (
 	"github.com/ngosangns/hearth/go/internal/configfile"
 	"github.com/ngosangns/hearth/go/internal/daemon"
 	"github.com/ngosangns/hearth/go/internal/env"
+	"github.com/ngosangns/hearth/go/internal/hlog"
 	"github.com/ngosangns/hearth/go/internal/manager"
 	"github.com/ngosangns/hearth/go/internal/paths"
 	"github.com/ngosangns/hearth/go/internal/platform"
@@ -153,7 +156,10 @@ func runSmpSubcommand(rest []string) int {
 func spawnDetached(args []string, cwd string) {
 	exe := platform.Executable()
 	hop := append([]string{"_spawn1"}, args...)
-	_ = platform.SpawnDetached(exe, hop, cwd)
+	slog.Debug("spawning detached process", "exe", exe, "args", strings.Join(args, " "), "cwd", cwd)
+	if err := platform.SpawnDetached(exe, hop, cwd); err != nil {
+		slog.Error("detached spawn failed", "exe", exe, "args", strings.Join(args, " "), "err", err)
+	}
 }
 
 // `_spawn1`: start `_spawn2` with the real daemon argv and exit at once.
@@ -293,10 +299,13 @@ func runCLI(root string, rest []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return updater.ExitCode(err)
 	}
+	loadStart := time.Now()
 	loaded, err := configfile.LoadCatalog(root)
 	if err != nil {
+		slog.Error("catalog load failed", "root", root, "err", err, "elapsed", time.Since(loadStart))
 		return catalogFailed(root, rest, err)
 	}
+	slog.Debug("catalog loaded", "root", root, "services", len(loaded.Catalog.Services), "elapsed", time.Since(loadStart))
 	options := &cli.Options{
 		Catalog:     *loaded.Catalog,
 		SpawnDaemon: spawnProjectDaemon,
@@ -315,6 +324,18 @@ func main() {
 	os.Setenv("PATH", env.WithKnownToolDirectories(os.Getenv("PATH"), os.Getenv("HOME")))
 
 	argv := os.Args[1:]
+	// Diagnostics: global flags and HEARTH_LOG / HEARTH_DEBUG. A CLI process is
+	// silent by default; the daemon logs at info to its own daemon.log (see
+	// daemon.RunDaemon) and inherits the exported level.
+	logSettings, argv, logErr := hlog.Resolve(argv, os.Getenv, hlog.LevelOff)
+	if logErr != nil {
+		fmt.Fprintln(os.Stderr, "hearth: "+logErr.Error())
+		os.Exit(cli.ExitUsage)
+	}
+	logSettings.Export()
+	hlog.Setup(logSettings, os.Stderr)
+	started := time.Now()
+	slog.Debug("hearth start", "version", version, "args", strings.Join(argv, " "))
 	if len(argv) > 0 && argv[0] == "_spawn1" {
 		os.Exit(runSpawn1(argv[1:]))
 	}
@@ -353,6 +374,7 @@ func main() {
 	default:
 		code = runCLI(root, rest)
 	}
+	slog.Debug("hearth exit", "code", code, "elapsed", time.Since(started))
 	// A Go exit runs no destructors — any helper whose cleanup mattered owns a
 	// context or a signal path (daemon.go wires SIGINT/SIGTERM itself), so a
 	// plain os.Exit here is correct.

@@ -26,6 +26,7 @@ package manager
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -570,6 +571,7 @@ func (m *HearthManager) Publish(eventType string, data map[string]any) {
 // RecordBackgroundError emits a `manager.error` event — fire-and-forget work
 // must never panic into the daemon.
 func (m *HearthManager) RecordBackgroundError(scope, err string) {
+	slog.Error("background error", "scope", scope, "err", err)
 	m.events.Publish("manager.error", map[string]any{"scope": scope, "message": err})
 }
 

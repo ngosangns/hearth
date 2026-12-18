@@ -40,6 +40,7 @@ usage: hearth [--root <path>] <command> [options]
   start|stop|restart <target> [--wait] [--json] [--dry-run] [--yes]
                                         lifecycle (--kill-unowned on start; --yes confirms it off a TTY)
   logs <service> [--tail N] [--follow]  read a service's log
+  logs --daemon [--tail N] [--json]     read the daemon's own daemon.log (works with the daemon stopped)
   urls [target] [--json]                where each service can be reached (live URLs)
   operation get|watch <id> [--json]     inspect one operation
   doctor [--json]                       environment and catalog diagnostics
@@ -66,6 +67,9 @@ usage: hearth [--root <path>] <command> [options]
   version [--json]                      name, version, schemaVersion, commit
   schema [--json] [<command>]           command list and JSON Schemas
   workspaces list [--json]              workspace folders the Hearth window knows
+
+Diagnostics (stderr, never stdout; silent by default): --debug, --trace, --verbose, --log-level <level>, --log-file <path>
+or HEARTH_LOG=<error|warn|info|debug|trace|off>, HEARTH_DEBUG=1, HEARTH_LOG_FILE. Secrets are masked.
 
 shared, update, version, schema, skill, and workspaces do not need a hearth.yaml in the current directory.
 The workspace window is hearth-gpui, not this binary.
@@ -152,7 +156,7 @@ func usageFor(args []string) string {
 	case "restart":
 		return "usage: hearth restart <service|group> [--wait] [--json] [--dry-run] [--yes]"
 	case "logs":
-		return "usage: hearth logs <service> [--tail N] [--follow] [--json]"
+		return logsUsage
 	case "urls":
 		return "usage: hearth urls [target] [--json]"
 	case "operation":

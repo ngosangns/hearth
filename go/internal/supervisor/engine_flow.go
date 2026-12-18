@@ -1,6 +1,8 @@
 package supervisor
 
 import (
+	"context"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1169,6 +1171,21 @@ func (s *ProcessSupervisor) transition(serviceID string, generation uint64, actu
 	}
 	errText := next.Error
 	s.host.SetServiceState(next)
+	if previous == nil || previous.ActualState != actual || previous.Readiness != readiness {
+		from := ""
+		if previous != nil {
+			from = string(previous.ActualState)
+		}
+		level := slog.LevelInfo
+		if actual == state.ActualFailed {
+			level = slog.LevelWarn
+		}
+		attrs := []any{"service", serviceID, "from", from, "to", string(actual), "readiness", string(readiness), "generation", generation}
+		if errText != nil {
+			attrs = append(attrs, "err", *errText)
+		}
+		slog.Log(context.Background(), level, "service state", attrs...)
+	}
 	if next.Readiness == state.ReadinessReady {
 		s.restartsMu.Lock()
 		delete(s.restarts, serviceID)

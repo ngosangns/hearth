@@ -385,3 +385,33 @@ func instanceIDs(t *testing.T, body string) []string {
 	}
 	return ids
 }
+
+func TestLogsDaemonReadsDaemonLogWithoutDaemon(t *testing.T) {
+	root := t.TempDir()
+	rtName := "rt"
+	rt := filepath.Join(root, rtName)
+	if err := os.MkdirAll(rt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rt, "daemon.log"), []byte("a\nb\nc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cat := catalog.ServiceCatalog{RuntimeDirectory: &rtName}
+	code, outLines, errLines := runCatalog(t, root, cat, "logs", "--daemon", "--tail", "2")
+	if code != 0 || len(errLines) != 0 || strings.Join(outLines, "|") != "b|c" {
+		t.Fatalf("code=%d out=%v err=%v", code, outLines, errLines)
+	}
+	code, outLines, _ = runCatalog(t, root, cat, "logs", "--daemon", "--json")
+	decoded := decodeObject(t, strings.Join(outLines, ""))
+	if code != 0 || decoded["path"] != filepath.Join(rt, "daemon.log") {
+		t.Fatalf("json: %d %v", code, outLines)
+	}
+	code, outLines, _ = runCatalog(t, t.TempDir(), catalog.ServiceCatalog{}, "logs", "--daemon")
+	if code != 0 || len(outLines) != 0 {
+		t.Fatalf("missing log must be empty: %d %v", code, outLines)
+	}
+	code, _, _ = runCatalog(t, root, cat, "logs", "--daemon", "--follow")
+	if code != ExitUsage {
+		t.Fatalf("--follow must be a usage error, got %d", code)
+	}
+}

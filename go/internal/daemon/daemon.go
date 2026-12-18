@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ngosangns/hearth/go/internal/hlog"
 	"github.com/ngosangns/hearth/go/internal/iso8601"
 	"github.com/ngosangns/hearth/go/internal/manager"
 	"github.com/ngosangns/hearth/go/internal/paths"
@@ -312,6 +314,8 @@ func RunDaemon(options manager.HearthManagerOptions, mode manager.ShutdownMode) 
 	}
 	log := CreateDaemonLog(*runtimeDirectory)
 	InstallPanicLog(log)
+	hlog.SetupDaemon(filepath.Join(*runtimeDirectory, DaemonLogName), os.Getenv)
+	bootStart := time.Now()
 
 	bootstrapped, err := manager.Bootstrap(options)
 	if err != nil {
@@ -324,6 +328,7 @@ func RunDaemon(options manager.HearthManagerOptions, mode manager.ShutdownMode) 
 	}
 	var mgr managerHandle = bootstrapped
 	log(fmt.Sprintf("listening on 127.0.0.1:%d, root=%s", mgr.Info().Port, *root))
+	slog.Debug("daemon bootstrapped", "pid", os.Getpid(), "runtime", *runtimeDirectory, "elapsed", time.Since(bootStart))
 
 	lifecycle := NewDaemonLifecycle(mgr, mode)
 

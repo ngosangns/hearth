@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Diagnostic logging. Global flags `--debug`, `--trace`, `--verbose`, `--log-level <level>`, `--log-file <path>` (anywhere on the command line) and the variables `HEARTH_LOG`, `HEARTH_DEBUG`, `HEARTH_LOG_FILE` write to stderr and an optional rotating file, never stdout, so `--json` output is unchanged; a CLI process stays silent by default. The daemon logs at `info` (or the inherited level) to `daemon.log`, now with service state changes, spawn failures, and background errors. `hearth logs --daemon [--tail N] [--json]` reads that file without a running daemon. Messages mask Authorization values, bearer tokens, URL passwords, and secret-keyed `KEY=value` pairs.
+
 ## 0.27.8
 
 - `readinessTimeoutMs` (service-level) and `build.timeoutMs` are gone from `hearth.yaml` and the catalog wire. Readiness has no deadline: a long-lived service is never failed for being unready, a `command` probe is bounded internally at 10s, a one-shot task such as `hearth shared attach` is awaited until it exits, and a build is aborted only by a stop or cancellation. A config that still sets either key now fails the load as an unknown key; remove the line.
