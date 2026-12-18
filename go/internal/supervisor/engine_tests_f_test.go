@@ -26,7 +26,7 @@ func TestARewrittenProcessTitleStaysTheSameService(t *testing.T) {
 	}
 }
 
-func TestADifferentExecutableOnTheSamePidIsNotOwned(t *testing.T) {
+func TestAnExecedProgramOnTheSamePidAndStartTimeStaysOwned(t *testing.T) {
 	h := buildHarness(oneServiceCatalog(redisService()))
 	h.probes.setTCPReady(6380, true)
 	if err := h.supervisor.Start("redis", nil); err != nil {
@@ -34,6 +34,24 @@ func TestADifferentExecutableOnTheSamePidIsNotOwned(t *testing.T) {
 	}
 	pid := posixPid(t, h, "redis")
 	h.process.rewriteCommandLine(pid, "/other/bin/nginx 127.0.0.1:80")
+	h.supervisor.Reconcile()
+	st := h.host.stateOf("redis")
+	if st.ActualState == state.ActualOrphaned {
+		t.Fatal("same pid, group and start time is the same process, whatever it exec'd")
+	}
+	if st.Identity == nil || st.Identity.CommandFingerprint != "rewritten:/other/bin/nginx 127.0.0.1:80" {
+		t.Fatalf("adoption must record the live command, got %+v", st.Identity)
+	}
+}
+
+func TestAPidReusedByAnotherProgramIsNotOwned(t *testing.T) {
+	h := buildHarness(oneServiceCatalog(redisService()))
+	h.probes.setTCPReady(6380, true)
+	if err := h.supervisor.Start("redis", nil); err != nil {
+		t.Fatal(err)
+	}
+	pid := posixPid(t, h, "redis")
+	h.process.reusePid(pid, "Fake Jan  1 00:00:99 2024", "other")
 	h.supervisor.Reconcile()
 	if h.host.stateOf("redis").ActualState != state.ActualOrphaned {
 		t.Fatalf("state %s", h.host.stateOf("redis").ActualState)

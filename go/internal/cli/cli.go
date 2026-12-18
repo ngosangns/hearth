@@ -614,7 +614,13 @@ func ParseRoot(argv []string) (string, []string, error) {
 		if len(argv) < 2 {
 			return "", nil, usageErr("--root requires a path")
 		}
-		return argv[1], argv[2:], nil
+		// Absolute, so the daemon a relative `--root .` spawns names its project
+		// in `ps` and its lock instead of a path only its own cwd can resolve.
+		root, err := filepath.Abs(argv[1])
+		if err != nil {
+			return "", nil, failErr(ExitFailed, "cannot resolve --root: "+err.Error())
+		}
+		return root, argv[2:], nil
 	}
 	cwd, err := os.Getwd()
 	if err != nil {

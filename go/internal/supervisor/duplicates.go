@@ -121,19 +121,44 @@ func SelectDuplicateDaemons(processes []LiveProcess, role DaemonRole, selfPid in
 }
 
 func isDuplicateDaemon(p LiveProcess, role DaemonRole) bool {
-	if role.Shared {
-		if isSmpDaemon(p.Command) {
-			return true
-		}
-		if root := projectDaemonRoot(p.Command); root != nil && pathsEqual(*root, role.Root) {
-			return true
-		}
-		return false
-	}
-	if root := projectDaemonRoot(p.Command); root != nil && pathsEqual(*root, role.Root) {
+	if role.Shared && isSmpDaemon(p.Command) {
 		return true
 	}
-	return false
+	return daemonServesRoot(p, role.Root)
+}
+
+// livePidCwd resolves a pid's working directory. A package variable so tests
+// can stand in for `lsof`.
+var livePidCwd = lsofProcessCwd
+
+func lsofProcessCwd(pid int64) (string, bool) {
+	code, out, err := runPs([]string{"lsof", "-nP", "-d", "cwd", "-a", "-p", strconv.FormatInt(pid, 10), "-Fn"})
+	if err != nil || code != 0 {
+		return "", false
+	}
+	cwd, ok := ParseLsofCwdMap(out)[pid]
+	return cwd, ok
+}
+
+// daemonServesRoot reports whether p is a project daemon for root. A daemon
+// started as `--root .` shows a relative path in `ps`; that path means the
+// daemon's own cwd, never the cwd of whoever is looking, so it is resolved
+// against the daemon's cwd. Resolving it against the caller's cwd made a
+// restart in one project signal the daemon of another one.
+func daemonServesRoot(p LiveProcess, root string) bool {
+	daemonRoot := projectDaemonRoot(p.Command)
+	if daemonRoot == nil {
+		return false
+	}
+	path := *daemonRoot
+	if !filepath.IsAbs(path) {
+		cwd, ok := livePidCwd(p.Pid)
+		if !ok {
+			return false
+		}
+		path = filepath.Join(cwd, path)
+	}
+	return pathsEqual(path, root)
 }
 
 // CommandFingerprintMatches reports whether an observed `ps` command line
@@ -288,6 +313,13 @@ func projectDaemonRoot(command string) *string {
 	exe, rest, ok := splitExe(command)
 	if !ok || !isHearthBinaryName(fileName(exe)) {
 		return nil
+	}
+	// `hearth _spawn2 daemon --root <path>` is how a spawned daemon shows in `ps`.
+	for _, hop := range []string{"_spawn1", "_spawn2"} {
+		if afterHop, ok := stripToken(rest, hop); ok {
+			rest = afterHop
+			break
+		}
 	}
 	if afterDaemon, ok := stripToken(rest, "daemon"); ok {
 		path, ok := stripToken(afterDaemon, "--root")

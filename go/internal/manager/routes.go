@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -899,6 +900,7 @@ func (m *HearthManager) postShutdown(w http.ResponseWriter, r *http.Request, _ m
 		writeHTTPError(w, newHTTPError(http.StatusConflict, "active_services", "Manager shutdown is refused while managed services are active"))
 		return
 	}
+	slog.Info("shutdown requested over http", "mode", mode, "remote", r.RemoteAddr, "request", requestID)
 	go m.Shutdown(shutdownMode)
 	operation, err := m.operations.Schedule(scheduleInput, func(*OperationHandle) *state.OperationError { return nil }, nil)
 	if err != nil {

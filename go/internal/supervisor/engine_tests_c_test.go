@@ -62,17 +62,16 @@ func TestStopServicesShutdownDetachesSharedEntriesWithStopIfUnused(t *testing.T)
 	}
 }
 
-func TestOrphansWhenTheObservedFingerprintNoLongerMatches(t *testing.T) {
+func TestOrphansWhenThePidWasReusedByAnotherProcess(t *testing.T) {
 	h := buildHarness(oneServiceCatalog(argvVerified("api", catalog.ReadinessSpec{Kind: "tcp", Port: port(8080)})))
 	h.probes.setTCPReady(8080, true)
 	if err := h.supervisor.Start("api", nil); err != nil {
 		t.Fatal(err)
 	}
 	pid := apiPid(t, h)
-	// Simulate a pid-reuse-like scenario: the OS-observed process at this pid now has a
-	// different command fingerprint, so `observed_matches` must fail and the service must be
-	// marked orphaned rather than treated as still-ours.
-	h.process.mutateFingerprint(pid, "not-the-same-program-anymore")
+	// The pid was recycled: another start time and another program sit at it, so the service
+	// must be marked orphaned rather than treated as still-ours.
+	h.process.reusePid(pid, "Fake Jan  1 00:00:99 2024", "not-the-same-program-anymore")
 	if err := h.supervisor.Status("api"); err != nil {
 		t.Fatal(err)
 	}
