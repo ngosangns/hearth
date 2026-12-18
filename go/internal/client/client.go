@@ -40,6 +40,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -49,6 +50,7 @@ import (
 
 	"github.com/ngosangns/hearth/go/internal/catalog"
 	"github.com/ngosangns/hearth/go/internal/fileio"
+	"github.com/ngosangns/hearth/go/internal/hlog"
 	"github.com/ngosangns/hearth/go/internal/manager"
 	"github.com/ngosangns/hearth/go/internal/paths"
 	"github.com/ngosangns/hearth/go/internal/platform"
@@ -444,8 +446,10 @@ func (c *Client) requestRaw(ctx context.Context, path, method string, body any, 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	began := time.Now()
 	resp, err := c.httpDoer().Do(req)
 	if err != nil {
+		slog.Debug("manager request failed", "method", method, "path", path, "elapsed", time.Since(began), "err", err)
 		if isTimeout(err) {
 			return nil, &Error{Kind: KindTimeout, Message: "manager request timed out", ExitCode: ExitUnavailable}
 		}
@@ -453,6 +457,11 @@ func (c *Client) requestRaw(ctx context.Context, path, method string, body any, 
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
+	level := slog.LevelDebug
+	if method == http.MethodGet && strings.HasPrefix(path, "/v1/operations/") {
+		level = hlog.LevelTrace // operation polls repeat every 100 ms
+	}
+	slog.Log(ctx, level, "manager request", "method", method, "path", path, "status", resp.StatusCode, "bytes", len(raw), "elapsed", time.Since(began))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		code := "request_failed"
 		message := strconv.Itoa(resp.StatusCode)

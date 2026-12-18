@@ -22,6 +22,7 @@ Binary: `$HEARTH_BIN` or `~/.local/bin/hearth`.
 | --- | --- |
 | `scripts/status.sh [service]` | free |
 | `scripts/logs.sh <service> [--tail N] [--follow]` | free |
+| `scripts/logs.sh --daemon [--tail N]` | free; the daemon's own `daemon.log`, readable with the daemon down |
 | `scripts/trace.sh <operationId>` | free |
 | `scripts/events.sh [--after N] [--epoch E]` | free |
 | `scripts/urls.sh [target]` | free |
@@ -53,6 +54,8 @@ Run a command that changes a process or a file only when the user asked for that
 `scripts/shared-list.sh` and `scripts/shared-status.sh` are masked by default and forward `--reveal` only when the caller passed it. `scripts/shared-connection.sh` stays masked the same way. Never pass `--reveal`, including through `hearth.sh`, unless the user asked for the real value or the script is calling the daemon's HTTP API.
 
 ## Recipes
+
+**Why won't the daemon start or did it die?** `scripts/logs.sh --daemon --tail 80`. Re-run the failing command with `HEARTH_LOG=debug` (or `--debug`): diagnostics go to stderr, never stdout/JSON, and the daemon it spawns logs at that level. Secrets are masked.
 
 **Why is service X down?** `scripts/status.sh X`, then `scripts/logs.sh X --tail 80`. If the row is `externally-owned`, another process holds the port. Do not kill it unless the user asked (`manage.sh start X --kill-unowned --yes`).
 

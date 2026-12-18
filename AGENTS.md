@@ -158,6 +158,10 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
   `manager restart` sits on "restarting daemon…" for the 300s stop timeout and `ClaimLock` spins.
   Never weaken a *running* pid into "dead" because a health check timed out.
 
+**Logging**
+
+- Diagnostics go through `internal/hlog` (slog + `redact.Text`), never `fmt.Print*` to stdout: stdout is command output and `--json`. `main` strips the global flags and exports the level as `HEARTH_LOG`, so the spawned daemon inherits it; a CLI is silent by default, the daemon logs at `info` to `daemon.log` (`hearth logs --daemon`). New log attributes with secret-looking keys are masked automatically; do not log service output or request bodies.
+
 **Daemon / state**
 
 - Fire-and-forget work (unit log forwarding, external-services polling) must never panic into the

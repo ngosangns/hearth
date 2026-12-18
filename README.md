@@ -197,6 +197,7 @@ Commands that need a catalog read `hearth.yaml` / `.yml` / `.json` from the root
 | `status [target] [--json]` | state of one service, a group, or all |
 | `start\|stop\|restart <target> [--wait] [--json] [--dry-run] [--yes]` | lifecycle for a service or group (a group start is one bulk operation; stop and restart go member by member). `--dry-run` prints the resolved service ids and does not contact the daemon. `start --kill-unowned` asks `[y/N]` on a TTY when a port is held; off a TTY the flag requires `--yes` (exit 6) |
 | `logs <service> [--tail N] [--follow] [--json]` | read a service's log (default tail 200) |
+| `logs --daemon [--tail N] [--json]` | the daemon's own `daemon.log` (default tail 200), read from the file so it works when the daemon is stopped or crashed |
 | `urls [target] [--json]` | live URLs |
 | `events --follow --json` | stream daemon changes as newline-delimited JSON |
 | `operation get\|watch <id> [--json]` | inspect one operation |
@@ -220,6 +221,40 @@ Commands that need a catalog read `hearth.yaml` / `.yml` / `.json` from the root
 | `workspaces list [--json]` | workspace folders the Hearth window knows (`~/Library/Application Support/HearthApp/workspaces.json`, or `HEARTH_WORKSPACE_FILE`). Read-only. A missing file is an empty list |
 
 Exit codes: 2 usage, 3 unavailable, 4 protocol mismatch, 5 operation failed, 6 needs confirmation (`--yes`), 7 unauthorized, 8 drift or conflict. With `--json`, a failure prints `{"error":{code,exit,message,hint?}}` on stdout. `hearth update --json` keeps its report, `skill check` drift keeps the check document, `doctor --json` keeps the report when checks fail, and `shared probe` stays silent.
+
+## Logging and debugging
+
+`hearth` writes diagnostics to **stderr** (and optionally a file), never to stdout, so command output
+and `--json` stay clean. A CLI process is silent by default.
+
+| Setting | Effect |
+|---|---|
+| `--debug`, `--trace`, `--verbose` | level `debug`, `trace`, `info` |
+| `--log-level <error\|warn\|info\|debug\|trace\|off>` | explicit level |
+| `--log-file <path>` | also append to a file (rotates to `<path>.1` at 512 KiB, mode 0600) |
+| `HEARTH_LOG=<level>`, `HEARTH_DEBUG=1`, `HEARTH_LOG_FILE=<path>` | same, from the environment |
+
+Precedence: flags, then `HEARTH_LOG`, then `HEARTH_DEBUG`. The flags are accepted anywhere on the
+command line and are exported to the daemon the command spawns, so `hearth --debug manager ensure`
+also starts a daemon that logs at `debug`.
+
+The daemon always logs, at `info` unless told otherwise, to `<runtimeDirectory>/daemon.log` (512 KiB, one
+rotated copy `daemon.log.1`). Read it with `hearth logs --daemon [--tail N]`. At `info` it records service state
+changes (`service state service=api from=starting to=ready`) and background errors; `debug` adds spawns, manager
+HTTP requests (method, path, status, elapsed), catalog loads and detached spawns.
+
+Messages and attributes are masked before they are written: `Authorization` values, bearer tokens,
+URL passwords, and the value of any `KEY=value` or `"key": "value"` whose key contains `SECRET`, `PASSWORD`,
+`TOKEN`, `API_KEY`, `ACCESS_KEY` or `PRIVATE_KEY`. Service output (`hearth logs <service>`) is the
+service's own and is not rewritten.
+
+```
+$ hearth --debug status api
+time=… level=DEBUG msg="hearth start" version=0.27.8 args="status api"
+time=… level=DEBUG msg="catalog loaded" root=/work/app services=4 elapsed=2.1ms
+time=… level=DEBUG msg="manager request" method=GET path=/v1/services status=200 bytes=1893 elapsed=3.4ms
+time=… level=DEBUG msg="hearth exit" code=0 elapsed=9.8ms
+```
 
 ## Window
 

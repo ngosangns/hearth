@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -813,6 +814,7 @@ func (s *ProcessSupervisor) spawnAndWait(serviceID string, profile *VerifiedProf
 		}
 	}
 	input := SpawnInput{Command: profile.Command, CommandFingerprint: fingerprint, ServiceID: serviceID}
+	slog.Debug("spawning service", "service", serviceID, "generation", generation, "fingerprint", fingerprint)
 	isContainer := catalog.IsContainerCommand(&profile.Command)
 	var managed *ManagedProcess
 	var spawnErr error
@@ -824,6 +826,7 @@ func (s *ProcessSupervisor) spawnAndWait(serviceID string, profile *VerifiedProf
 		managed, spawnErr = s.options.Process.Spawn(input, onOutput)
 	}
 	if spawnErr != nil {
+		slog.Error("spawn failed", "service", serviceID, "generation", generation, "err", spawnErr)
 		if !s.valid(serviceID, generation, token) || s.closing() {
 			return nil
 		}
