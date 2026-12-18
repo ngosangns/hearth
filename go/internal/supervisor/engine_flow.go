@@ -1049,21 +1049,6 @@ func (s *ProcessSupervisor) owns(st *state.ServiceLifecycleState) *bool {
 	return s.ownsIdentity(st.Identity)
 }
 
-func (s *ProcessSupervisor) sameExecutable(record ProcessRecord, identity *state.ProcessIdentity) bool {
-	if record.Posix == nil || identity == nil || identity.IsDocker() {
-		return false
-	}
-	profile, err := profileFor(s.host.Catalog(), identity.ServiceID)
-	if err != nil {
-		return false
-	}
-	exe := absoluteArgv0(&profile.Command)
-	if exe == "" {
-		return false
-	}
-	return ExecutableMatches(record.Posix.CommandLine, []string{exe})
-}
-
 func (s *ProcessSupervisor) observedMatches(identity *state.ProcessIdentity) *bool {
 	insp := s.options.Process.Inspect(identity)
 	switch insp.Kind {
@@ -1073,9 +1058,6 @@ func (s *ProcessSupervisor) observedMatches(identity *state.ProcessIdentity) *bo
 		return nil
 	}
 	if insp.Observed == nil || !insp.Observed.Alive {
-		return new(false)
-	}
-	if insp.Observed.Record.CommandFingerprint() != identity.CommandFingerprint && !s.sameExecutable(insp.Observed.Record, identity) {
 		return new(false)
 	}
 	if identity.IsDocker() {
@@ -1089,6 +1071,11 @@ func (s *ProcessSupervisor) observedMatches(identity *state.ProcessIdentity) *bo
 	if rec == nil {
 		return new(false)
 	}
+	// pid + pgid + start time name one process incarnation, so a command line
+	// that changed under them is the same process: a wrapper script that
+	// `exec`s the real server (`worker-dev.sh` -> `pnpm exec cf dev`) or a
+	// server rewriting its title. Comparing the command text as well would
+	// orphan every such service on the next daemon's reconcile.
 	return new(rec.Pid == identity.PidValue() && rec.Pgid == identity.PgidValue() && rec.StartIdentity == identity.StartIdentityValue())
 }
 

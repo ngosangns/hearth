@@ -453,6 +453,11 @@ func (s *ProcessSupervisor) reconcileLive(snap state.ServiceLifecycleState) {
 		return
 	}
 	updated := withManagerInstance(identity, s.host.InstanceID())
+	if insp := s.options.Process.Inspect(identity); insp.Observed != nil && insp.Observed.Record.Posix != nil {
+		// A wrapper that exec'd the real server: keep the live command so
+		// duplicate reaping and later checks name the process that runs now.
+		updated.CommandFingerprint = insp.Observed.Record.CommandFingerprint()
+	}
 	profile, profileErr := profileFor(s.host.Catalog(), id)
 	exitJob := profileErr == nil && profile.Readiness.IsExit()
 	actual := state.ActualRunningUnready

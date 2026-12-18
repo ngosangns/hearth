@@ -139,8 +139,14 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
   Never `killpg` an unowned holder (untrusted group; pgid 1 untouchable). `SignalPID` re-verifies
   `lstart` before sending, so a recycled pid is never killed; `nil` from `PortHolders` means "cannot
   resolve" — fail closed.
+- Ownership of a posix row is pid + pgid + `lstart`; the command text is not compared, so a wrapper
+  script that `exec`s the real server (`worker-dev.sh` → `pnpm exec cf dev`) or a server that
+  rewrites its title stays `ready` across a daemon restart, and adoption stores the live command.
+  Only a different start time (reused pid) orphans.
 - `manager restart` reaps every other live daemon for the same root first. A root matches `hearth
-  daemon --root <path>` (either arg order; spaces allowed; a longer path is not a match);
+  [_spawn1|_spawn2] daemon --root <path>` (either arg order; spaces allowed; a longer path is not a
+  match; a relative `--root` is resolved against *that daemon's* cwd via `lsof`, never the caller's;
+  `ParseRoot` now absolutizes `--root`);
   `~/.hearth/shared` matches `hearth smp`. It signals those pids only (SIGTERM, then SIGKILL), never
   the group, so detached services keep running. A service `restart` reaps host processes in the cwd
   whose fingerprint is the logical command or the last stored identity, or whose argv0 is that
@@ -160,7 +166,9 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
 
 **Logging**
 
-- Diagnostics go through `internal/hlog` (slog + `redact.Text`), never `fmt.Print*` to stdout: stdout is command output and `--json`. `main` strips the global flags and exports the level as `HEARTH_LOG`, so the spawned daemon inherits it; a CLI is silent by default, the daemon logs at `info` to `daemon.log` (`hearth logs --daemon`). New log attributes with secret-looking keys are masked automatically; do not log service output or request bodies.
+- Diagnostics go through `internal/hlog` (slog + `redact.Text`), never `fmt.Print*` to stdout: stdout is command output and `--json`. `main` strips the global flags and exports the level as `HEARTH_LOG`, so the spawned daemon inherits it; a CLI is silent by default, the daemon logs at `info` to `daemon.log` (`hearth logs --daemon`). New log attributes with secret-looking keys are masked automatically; do not log service output or request bodies. A daemon's `shutdown: signal` line is followed by a
+`shutdown signal received` entry listing every live hearth process (a signal names no sender; a
+restarter is still alive while it waits), and an HTTP shutdown logs `shutdown requested over http`.
 
 **Daemon / state**
 
@@ -305,9 +313,7 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
   `18080/18443` with a pf rdr anchor (`com.apple/hearth`, `sudo pfctl -a … -f - && pfctl -e`).
   `additionalPorts` reserves that many extra contiguous ports (`{port2}`, …). `prepare` is the
   idempotent init hook (runs before every start via `preparation_command`); `run` must stay the
-  process `ps` keeps showing. A wrapper that works then `exec`s is adopted as the wrapper and
-  orphaned once the real server replaces it (stop still kills it — pid + start time match; start
-  does not re-adopt). A server that rewrites its title (nginx `master process …`) needs `shell` +
+  process `ps` keeps showing. A server that rewrites its title (nginx `master process …`) needs `shell` +
   `exec: true` so the identity is that settled line; a dedicated argv binary keeping the same
   absolute executable (Redis `setproctitle`) stays owned without it, and a start adopts an untracked
   copy instead of spawning one that cannot bind. `{projectBucket}` = `h-<projectId>` (S3 rejects the

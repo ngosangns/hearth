@@ -4,14 +4,17 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -348,11 +351,13 @@ func RunDaemon(options manager.HearthManagerOptions, mode manager.ShutdownMode) 
 		defer RecoverPanic()
 		signals := make(chan os.Signal, 1)
 		signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
-		<-signals
+		received := <-signals
 		if lockWatch != nil {
 			lockWatch.Stop()
 		}
 		log("shutdown: signal")
+		slog.Info("shutdown signal received", "signal", received.String(), "pid", os.Getpid(), "ppid", os.Getppid(),
+			"hearth_processes", HearthProcessSnapshot())
 		lifecycle.Shutdown()
 	}()
 
@@ -369,4 +374,25 @@ func RunDaemon(options manager.HearthManagerOptions, mode manager.ShutdownMode) 
 
 	lifecycle.WaitForManagerShutdown()
 	return DaemonOutcome{Kind: DaemonOutcomeStopped}
+}
+
+// HearthProcessSnapshot lists the live hearth processes (pid, parent, start,
+// command). A POSIX signal does not name its sender, so the daemon records who
+// else was running when it was told to stop: a `manager restart` that reaps
+// duplicates is still alive while it waits for the daemon to exit. Bounded by a
+// short timeout; empty when `ps` fails.
+func HearthProcessSnapshot() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ps", "-axww", "-o", "pid=,ppid=,lstart=,command=").Output()
+	if err != nil {
+		return ""
+	}
+	var rows []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Contains(line, "hearth") {
+			rows = append(rows, strings.Join(strings.Fields(line), " "))
+		}
+	}
+	return strings.Join(rows, " | ")
 }
