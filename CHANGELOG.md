@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `task install` works on Linux: it runs `codesign` only on macOS.
 - Diagnostic logging. Global flags `--debug`, `--trace`, `--verbose`, `--log-level <level>`, `--log-file <path>` (anywhere on the command line) and the variables `HEARTH_LOG`, `HEARTH_DEBUG`, `HEARTH_LOG_FILE` write to stderr and an optional rotating file, never stdout, so `--json` output is unchanged; a CLI process stays silent by default. The daemon logs at `info` (or the inherited level) to `daemon.log`, now with service state changes, spawn failures, and background errors. `hearth logs --daemon [--tail N] [--json]` reads that file without a running daemon. Messages mask Authorization values, bearer tokens, URL passwords, and secret-keyed `KEY=value` pairs.
 
 ## 0.27.8

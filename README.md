@@ -163,7 +163,7 @@ blocks into the shared instance — `nginx -t` validates before reload, so a bad
 attach instead of wedging the singleton. Detach removes the project's confs via `deprovision`.
 
 Install `hearth` onto `PATH`, then drive a project. `task install` builds the release binary
-into `~/.local/share/hearth/bin/hearth-<version>`, ad-hoc signs that file, and points
+into `~/.local/share/hearth/bin/hearth-<version>`, ad-hoc signs that file on macOS, and points
 `~/.local/bin/hearth` at it. `hearth update` installs the latest GitHub release into the same
 layout. A daemon that is already running keeps its old binary until it is restarted.
 

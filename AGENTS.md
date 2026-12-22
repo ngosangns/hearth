@@ -39,7 +39,7 @@ leave-services shutdown and a panic skips explicit shutdown, so its real service
 
 **Install/refresh `hearth`** — `task install` builds into `~/.local/share/hearth/bin/hearth-<version>`
 (`CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(cat VERSION)"`), ad-hoc signs
-that file (never the live path), and symlinks `~/.local/bin/hearth` to it; `task go:build` leaves a
+that file on macOS only (never the live path; Linux has no `codesign`), and symlinks `~/.local/bin/hearth` to it; `task go:build` leaves a
 plain `go/hearth` (used by `scripts/catalog/smoke.sh`). `hearth update` downloads the GitHub asset
 `hearth-<tag>` into the same layout after verifying tag, asset name, `github.com` URL, size,
 `sha256`, executable bit, and a staged `--version` smoke test; it sends a bearer token only to
