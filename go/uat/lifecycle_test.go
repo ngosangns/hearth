@@ -223,6 +223,8 @@ services:
 	}
 
 	s.waitState("web", "ready")
+	// Ready means the port listens; the output may still be on its way into the log.
+	eventually(t, func() bool { return strings.Contains(s.ok("logs web").stdout, "line-two") }, func() string { return "no line-two in logs" })
 	s.ok("logs web", "line-one", "line-two")
 	if r := s.ok("logs web --tail 1"); strings.Contains(r.stdout, "line-one") {
 		t.Fatalf("tail 1: %s", r.stdout)
