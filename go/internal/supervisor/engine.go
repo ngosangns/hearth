@@ -160,6 +160,9 @@ type ProcessSupervisor struct {
 	restartsMu         sync.Mutex
 	restarts           map[string]uint32
 	composeStart       sync.Mutex
+	// guarded by tokensMu
+	pendingStops map[string]int
+	retired      map[string]int
 }
 
 // NewProcessSupervisor wires a supervisor. Nil clock and IsClosing get defaults.
@@ -185,6 +188,8 @@ func NewProcessSupervisor(host Host, options SupervisorOptions) *ProcessSupervis
 		matchers:           map[string]*logMatcher{},
 		noLogMatcher:       map[string]bool{},
 		restarts:           map[string]uint32{},
+		pendingStops:       map[string]int{},
+		retired:            map[string]int{},
 	}
 }
 
@@ -489,6 +494,12 @@ func (s *ProcessSupervisor) reconcileLive(snap state.ServiceLifecycleState) {
 	}
 	token := s.currentToken(id)
 	s.armAdoptedWatch(id, *updated, profile.Command, snap.Generation, token)
+	if exitJob {
+		// The watcher records the end of the job. Waiting for it here would
+		// hold up every later service, and the external-service poll behind
+		// this pass, for as long as the job runs.
+		return
+	}
 	_ = s.readiness(id, &profile, snap.Generation, updated, token, nil, true)
 }
 

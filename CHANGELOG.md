@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed: stop could not interrupt a `readiness: exit` job or a preparation command, and a running adopted job blocked reconcile.
+- Fixed: a failed stop left the row `stopping`; a stop or restart could signal a sibling service, a disabled service's enabled twin, an unrelated process in a shared process group, or another HOME's `smp`; a child forked during a stop could survive it.
+- Fixed: a retried `requestId` could run twice, operations on one service could run out of order, a reload could leave a removed service running, a daemon crash could leave a row in flight or a runtime directory unclaimable, and an unreadable `state.json` could be overwritten.
+- `task formal` runs TLA+ models, model-based, property and regression tests under `-race`, and fuzz targets (`formal/README.md`); CI runs it.
 - `task install` works on Linux: it runs `codesign` only on macOS.
 - Diagnostic logging. Global flags `--debug`, `--trace`, `--verbose`, `--log-level <level>`, `--log-file <path>` (anywhere on the command line) and the variables `HEARTH_LOG`, `HEARTH_DEBUG`, `HEARTH_LOG_FILE` write to stderr and an optional rotating file, never stdout, so `--json` output is unchanged; a CLI process stays silent by default. The daemon logs at `info` (or the inherited level) to `daemon.log`, now with service state changes, spawn failures, and background errors. `hearth logs --daemon [--tail N] [--json]` reads that file without a running daemon. Messages mask Authorization values, bearer tokens, URL passwords, and secret-keyed `KEY=value` pairs.
 

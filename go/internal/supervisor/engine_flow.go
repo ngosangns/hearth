@@ -482,13 +482,16 @@ func (s *ProcessSupervisor) onExit(serviceID string, generation, token uint64, c
 		}
 		s.active.Unlock()
 		if will {
+			// A stop, restart, or new start between now and the end of the delay
+			// replaces the token; this timer then belongs to a run that is over.
+			scheduled := s.currentToken(serviceID)
 			go func() {
 				// The respawn delay is a real wall-clock pause (Rust's `tokio::time::sleep`),
 				// not the clock seam: a manual restart landing inside the window must win.
 				time.Sleep(time.Duration(delay) * time.Millisecond)
 				s.queues.Run(serviceID, func() {
 					st := s.state(serviceID)
-					if st == nil || st.ActualState != state.ActualFailed || st.DesiredState != state.DesiredRunning || s.closing() {
+					if st == nil || st.ActualState != state.ActualFailed || st.DesiredState != state.DesiredRunning || s.closing() || s.currentToken(serviceID) != scheduled {
 						return
 					}
 					_ = s.startLocked(serviceID, nil, StartOptions{})
@@ -554,31 +557,73 @@ func (s *ProcessSupervisor) processTreeAlive(tree []ProcessTreeEntry) (alive boo
 	return ProcessTreeAlive(tree, live), true
 }
 
+// signalVerifiedMembers signals a tree's live members. A whole process group
+// is signalled only when the tree holds that group's leader, so the group was
+// created by this tree. A group the tree merely sits in — an adopted server in
+// someone's shell job, a child that joined the daemon's own group — holds
+// processes that are not ours; there the members are signalled one by one.
 func (s *ProcessSupervisor) signalVerifiedMembers(tree []ProcessTreeEntry, leaderPgid int64, signal ProcessSignal, includeLeader bool) {
 	alive := s.options.Process.LiveStartIdentities()
 	if alive == nil {
 		return
 	}
-	if includeLeader {
-		leaderLive := false
-		for _, member := range tree {
-			if member.Pgid == leaderPgid && alive[member.Pid] == member.StartIdentity {
-				leaderLive = true
-				break
-			}
-		}
-		if leaderLive {
-			s.options.Process.SignalGroup(leaderPgid, signal)
+	led := map[int64]bool{}
+	for _, member := range tree {
+		if member.Pid == member.Pgid {
+			led[member.Pgid] = true
 		}
 	}
-	for pgid, members := range SecondaryProcessGroups(tree, leaderPgid) {
+	groups := SecondaryProcessGroups(tree, leaderPgid)
+	for _, member := range tree {
+		if member.Pgid == leaderPgid && includeLeader {
+			groups[leaderPgid] = append(groups[leaderPgid], member)
+		}
+	}
+	for pgid, members := range groups {
 		for _, member := range members {
-			if alive[member.Pid] == member.StartIdentity {
+			if alive[member.Pid] != member.StartIdentity {
+				continue
+			}
+			if led[pgid] && pgid > 1 {
 				s.options.Process.SignalGroup(pgid, signal)
 				break
 			}
+			s.options.Process.SignalPID(member.Pid, member.StartIdentity, signal)
 		}
 	}
+}
+
+// groupLister is implemented by adapters that can list a process group's
+// current members.
+type groupLister interface {
+	GroupMembers(pgid int64) ([]ProcessTreeEntry, bool)
+}
+
+// lateGroupMembers returns members of the service's own group that joined
+// after the tree was read, such as a child forked by a TERM handler. A pid
+// cannot be reused while its group has members, so a live process numbered
+// pgid with another start time means the group is no longer ours.
+func (s *ProcessSupervisor) lateGroupMembers(tree []ProcessTreeEntry, pid int64, startIdentity string, pgid int64) []ProcessTreeEntry {
+	lister, ok := s.options.Process.(groupLister)
+	if !ok || pgid != pid || pgid <= 1 {
+		return nil
+	}
+	members, ok := lister.GroupMembers(pgid)
+	if !ok {
+		return nil
+	}
+	var late []ProcessTreeEntry
+	for _, member := range members {
+		if member.Pid == pid && member.StartIdentity != startIdentity {
+			return nil
+		}
+		if !slices.ContainsFunc(tree, func(have ProcessTreeEntry) bool {
+			return have.Pid == member.Pid && have.StartIdentity == member.StartIdentity
+		}) {
+			late = append(late, member)
+		}
+	}
+	return late
 }
 
 func (s *ProcessSupervisor) terminatePosixTree(pid int64, startIdentity string, pgid int64, known []ProcessTreeEntry) error {
@@ -602,27 +647,45 @@ func (s *ProcessSupervisor) terminatePosixTree(pid int64, startIdentity string, 
 			tree = append(tree, entry)
 		}
 	}
+	// gone also pulls in group members that appeared after the snapshot.
+	gone := func(signal ProcessSignal) (bool, error) {
+		alive, ok := s.processTreeAlive(tree)
+		if !ok {
+			return false, NewError("the process's liveness could not be verified; refusing to report it stopped")
+		}
+		if alive {
+			return false, nil
+		}
+		late := s.lateGroupMembers(tree, pid, startIdentity, pgid)
+		if len(late) == 0 {
+			return true, nil
+		}
+		tree = append(tree, late...)
+		s.signalVerifiedMembers(tree, pgid, signal, true)
+		return false, nil
+	}
 	s.signalVerifiedMembers(tree, pgid, SignalTerm, true)
 	deadline := s.nowMillis() + s.options.TerminationGraceMs
 	for s.nowMillis() < deadline {
-		alive, ok := s.processTreeAlive(tree)
-		if !ok {
-			return NewError("the process's liveness could not be verified; refusing to report it stopped")
-		}
-		if !alive {
-			return nil
+		if done, err := gone(SignalTerm); done || err != nil {
+			return err
 		}
 		s.sleep(s.options.ReadinessBackoffMs)
 	}
-	alive, ok := s.processTreeAlive(tree)
-	if !ok {
-		return NewError("the process's liveness could not be verified; refusing to report it stopped")
-	}
-	if !alive {
-		return nil
+	if done, err := gone(SignalKill); done || err != nil {
+		return err
 	}
 	s.signalVerifiedMembers(tree, pgid, SignalKill, true)
-	return nil
+	deadline = s.nowMillis() + s.options.TerminationGraceMs
+	for {
+		if done, err := gone(SignalKill); done || err != nil {
+			return err
+		}
+		if s.nowMillis() >= deadline {
+			return Errorf("process %d is still running after SIGKILL; refusing to report it stopped", pid)
+		}
+		s.sleep(min(s.options.ReadinessBackoffMs, 100))
+	}
 }
 
 func (s *ProcessSupervisor) reapSecondaryGroups(tree []ProcessTreeEntry, leaderPgid int64) {
@@ -787,7 +850,32 @@ func (s *ProcessSupervisor) finishAdopted(serviceID string, identity state.Proce
 	if !identity.IsDocker() {
 		s.reapSecondaryGroups(tree, identity.PgidValue())
 	}
+	if profile, err := profileFor(s.host.Catalog(), serviceID); err == nil && profile.Readiness.IsExit() {
+		s.queues.Run(serviceID, func() { s.finishAdoptedJob(serviceID, generation, token) })
+		return
+	}
 	s.onExit(serviceID, generation, token, -1)
+}
+
+// finishAdoptedJob records a readiness:exit command this daemon did not spawn.
+// Its exit code is unknown, so it is never a success and is never rerun.
+func (s *ProcessSupervisor) finishAdoptedJob(serviceID string, generation, token uint64) {
+	st := s.state(serviceID)
+	if st == nil || st.ActualState != state.ActualRunning || !s.valid(serviceID, generation, token) {
+		return
+	}
+	message := "Command exited while the daemon was down; exit code unknown"
+	stopped := state.DesiredStopped
+	s.transitionIfCurrent(serviceID, generation, token, state.ActualFailed, state.ReadinessFailed, Changes{
+		Desired: &stopped, Error: setv(message), Identity: clear[state.ProcessIdentity](),
+		ExitedAt: setv(s.now()), ReadinessKind: setv(state.ReadinessKindExit), ReadinessDetail: setv(message),
+	})
+	s.active.Lock()
+	if a := s.actives[serviceID]; a != nil && a.identity.Generation == generation {
+		delete(s.actives, serviceID)
+	}
+	s.active.Unlock()
+	s.detachOutput(serviceID)
 }
 
 func (s *ProcessSupervisor) build(serviceID string, definition *catalog.ServiceDefinition, generation, token uint64, operationID *string) error {
@@ -795,15 +883,8 @@ func (s *ProcessSupervisor) build(serviceID string, definition *catalog.ServiceD
 		return nil
 	}
 	build := definition.Profiles.Build
-	abort := newBuildAbort()
-	s.buildAborts.Lock()
-	s.aborts[serviceID] = abort
-	s.buildAborts.Unlock()
-	defer func() {
-		s.buildAborts.Lock()
-		delete(s.aborts, serviceID)
-		s.buildAborts.Unlock()
-	}()
+	abort := s.registerAbort(serviceID)
+	defer s.releaseAbort(serviceID, abort)
 	onOutput := func(data string) {
 		if s.valid(serviceID, generation, token) {
 			s.appendOutput(serviceID, data)
@@ -841,11 +922,27 @@ func (s *ProcessSupervisor) build(serviceID string, definition *catalog.ServiceD
 	return asSupervisor(err)
 }
 
-func (s *ProcessSupervisor) serializedPreparation(key string, command *catalog.CommandSpec, cwd *string) *bool {
+func (s *ProcessSupervisor) registerAbort(serviceID string) *buildAbort {
+	abort := newBuildAbort()
+	s.buildAborts.Lock()
+	s.aborts[serviceID] = abort
+	s.buildAborts.Unlock()
+	return abort
+}
+
+func (s *ProcessSupervisor) releaseAbort(serviceID string, abort *buildAbort) {
+	s.buildAborts.Lock()
+	defer s.buildAborts.Unlock()
+	if s.aborts[serviceID] == abort {
+		delete(s.aborts, serviceID)
+	}
+}
+
+func (s *ProcessSupervisor) serializedPreparation(abort *buildAbort, key string, command *catalog.CommandSpec, cwd *string) *bool {
 	var ok *bool
 	s.preparationSerials.Run(key, func() {
-		if s.options.Probes != nil {
-			ok = s.options.Probes.Command(nil, command, cwd)
+		if s.options.Probes != nil && !abort.Cancelled() {
+			ok = s.options.Probes.Command(doneCtx{abort.ch}, command, cwd)
 		}
 	})
 	return ok
@@ -1230,8 +1327,17 @@ func (s *ProcessSupervisor) holderIsService(holder *PortHolder, profile *Verifie
 			}
 		}
 	}
+	// The marker alone is relative to the project, so another checkout of the
+	// same project carries it too: the holder must also run in this directory.
 	if marker, ok := installDirMarker(&profile.Command); ok && strings.Contains(holder.Command, marker) {
-		return true
+		own := []string{NormalizeObservedCommandFingerprint(holder.Command)}
+		if matches := s.options.Process.CommandMatches(own, nil, cwd); matches != nil {
+			for _, matched := range *matches {
+				if matched.Pid == holder.Pid && matched.StartIdentity == holder.StartIdentity {
+					return true
+				}
+			}
+		}
 	}
 	return false
 }

@@ -1183,6 +1183,26 @@ func (a *DefaultProcessAdapter) LiveStartIdentities() map[int64]string {
 	return systemLiveStartIdentities()
 }
 
+func (a *DefaultProcessAdapter) matchQueries(queries []serviceProcessQuery) (map[string][]CommandMatch, bool) {
+	return matchServiceProcesses(a.Root, queries)
+}
+
+// GroupMembers lists the live members of process group pgid from a fresh table.
+// ok is false when the table could not be read.
+func (a *DefaultProcessAdapter) GroupMembers(pgid int64) ([]ProcessTreeEntry, bool) {
+	code, stdout := captureCommand([]string{"ps", "-Ao", "pid=,ppid=,pgid=,lstart="})
+	if code != 0 {
+		return nil, false
+	}
+	var members []ProcessTreeEntry
+	for _, row := range ParsePsTreeRows(stdout) {
+		if row.Pgid == pgid {
+			members = append(members, ProcessTreeEntry{Pid: row.Pid, Pgid: row.Pgid, StartIdentity: row.StartIdentity})
+		}
+	}
+	return members, true
+}
+
 func (a *DefaultProcessAdapter) CommandMatches(fingerprints, executables []string, cwd string) *[]CommandMatch {
 	return MatchingServiceProcesses(a.Root, fingerprints, executables, cwd)
 }

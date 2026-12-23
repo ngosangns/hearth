@@ -29,7 +29,8 @@ wait only on shared services; `__manager__` is reserved for manager-wide work (s
 ## Build, test, release
 
 From `go/`: `go test ./...`, `go vet ./...`, `gofmt -l .` (empty); `task test` / `task clippy` /
-`task ci` from the root. The suite needs `docker` + `tailscale` running, plus `nc`, `ps`, `sh`.
+`task ci` from the root, `task formal` for the
+models, race-detector properties and fuzzing. The suite needs `docker` + `tailscale` running, plus `nc`, `ps`, `sh`.
 
 A test that boots a `HearthManager` in-process must hold
 `defer (&manager.StopServicesOnDrop{Manager: m}).Stop()` for its whole body: `m.Close()` is a
@@ -168,6 +169,17 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
   `platform.IsPIDAlive` must reap our exited children and treat any other zombie as dead, or
   `manager restart` sits on "restarting daemon…" for the 300s stop timeout and `ClaimLock` spins.
   Never weaken a *running* pid into "dead" because a health check timed out.
+
+- A stop must reach a start that will never finish by itself: `RequestStop` (before the operation is
+  queued) cancels the start's token, and a reload `Retire`s ids so nothing restarts what it removes.
+  Never block reconcile or a queue on a process's lifetime.
+- Signal a whole process group only when the tree contains its leader; otherwise signal members one
+  by one. A failed stop restores the running row and re-arms its watchers, never leaves `stopping`.
+- A daemon bootstrap settles rows left in flight with no identity; an unreadable `state.json` is
+  moved aside, never overwritten. Lock claiming is serialized by a flock on `claim.lock`.
+- Operations on one service run in acceptance order and once per `requestId` (check and insert under
+  one lock).
+- A change to these paths runs `task formal` (`formal/README.md`: invariants, models, gaps).
 
 **Logging**
 

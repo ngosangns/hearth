@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -372,7 +373,13 @@ func quarantineStaleLock(io fileio.FileIO, path, runtimeDirectory string) error 
 		return fmt.Errorf("refusing unsafe or unowned manager lock")
 	}
 	key := ReadLockOwnershipKey(io, runtimeDirectory)
-	if !VerifyLockOwnershipProof(key, &artifacts.Metadata, artifacts.Token, &artifacts.Proof) {
+	// A daemon killed between publishing its port and signing it again left the
+	// proof of the same metadata at port 0. That is still its lock.
+	signed := artifacts.Metadata
+	if artifacts.Proof.Metadata.Port == 0 {
+		signed.Port = 0
+	}
+	if !VerifyLockOwnershipProof(key, &signed, artifacts.Token, &artifacts.Proof) {
 		return fmt.Errorf("refusing unsafe or unowned manager lock")
 	}
 	quarantined := filepath.Join(filepath.Dir(path),
@@ -427,90 +434,151 @@ func (e *ClaimLockError) Error() string {
 // explicit release marker) makes a lock stale.
 func ClaimLock(io fileio.FileIO, runtimeDirectory string, bootstrapMetadata *state.ManagerMetadata, token string, client HealthcheckClient) (*LockHandle, error) {
 	path := paths.LockDir(runtimeDirectory)
-	managedMetadataPath := paths.MetadataPath(runtimeDirectory)
-	managedTokenPath := paths.TokenPath(runtimeDirectory)
-	managedProofPath := paths.ProofPath(runtimeDirectory)
-	managedOwnershipKeyPath := paths.OwnershipKeyPath(runtimeDirectory)
 	if err := io.EnsureDirectory(runtimeDirectory); err != nil {
 		return nil, &ClaimLockError{Message: err.Error()}
 	}
 
 	for {
-		bootstrapJSON, err := json.Marshal(bootstrapMetadata)
+		// One claimer at a time decides what the lock directory is and acts on
+		// it. Without this two of them can both judge a lock stale, and the
+		// second renames away the lock the first has just created.
+		unlock, err := lockClaim(runtimeDirectory)
 		if err != nil {
 			return nil, &ClaimLockError{Message: err.Error()}
 		}
-		created, err := io.CreateExclusive(managedMetadataPath, string(bootstrapJSON))
-		if err != nil {
-			return nil, &ClaimLockError{Message: err.Error()}
+		handle, wait, err := claimStep(io, runtimeDirectory, path, bootstrapMetadata, token, client)
+		unlock()
+		if handle != nil || err != nil {
+			return handle, err
 		}
-		if created {
-			key, err := ownershipKey(io, runtimeDirectory)
-			if err != nil {
-				return nil, &ClaimLockError{Message: err.Error()}
-			}
-			if err := io.WriteFile(managedTokenPath, token); err != nil {
-				return nil, &ClaimLockError{Message: err.Error()}
-			}
-			proof := CreateLockOwnershipProof(key, bootstrapMetadata, token)
-			proofJSON, err := json.Marshal(&proof)
-			if err != nil {
-				return nil, &ClaimLockError{Message: err.Error()}
-			}
-			if err := io.WriteFile(managedProofPath, string(proofJSON)); err != nil {
-				return nil, &ClaimLockError{Message: err.Error()}
-			}
-			return &LockHandle{
-				Path:             path,
-				MetadataPath:     managedMetadataPath,
-				TokenPath:        managedTokenPath,
-				ProofPath:        managedProofPath,
-				OwnershipKeyPath: managedOwnershipKeyPath,
-				InstanceID:       bootstrapMetadata.InstanceID,
-			}, nil
-		}
+		time.Sleep(wait)
+	}
+}
 
-		artifacts := ReadOwnedLockArtifacts(io, path)
-		ageMs := io.AgeMs(path)
-		if artifacts == nil {
-			if io.IsPrivateDirectory(path) && ageMs < managerStartupGraceMs {
-				time.Sleep(25 * time.Millisecond)
-				continue
+// lockClaim takes the kernel's advisory lock for the claim protocol. The kernel
+// drops it when the process dies, so it cannot itself go stale.
+func lockClaim(runtimeDirectory string) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(runtimeDirectory, "claim.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != syscall.EINTR {
+			if err != nil {
+				f.Close()
+				return nil, err
 			}
-			return nil, &ClaimLockError{Message: "refusing unsafe or malformed manager lock"}
-		}
-
-		if artifacts.Metadata.Port == 0 {
-			// An UNPARSEABLE startedAt must not count as "started just now" —
-			// that made the grace check always true and this loop spun forever.
-			// Treat it as outside the grace window and let liveness decide.
-			withinGrace := false
-			if started, ok := iso8601.ParseMillis(artifacts.Metadata.StartedAt); ok {
-				if d := nowMillis() - started; d > 0 && uint64(d) < managerStartupGraceMs {
-					withinGrace = true
-				}
-			}
-			if withinGrace || platform.IsPIDAlive(artifacts.Metadata.Pid) {
-				time.Sleep(25 * time.Millisecond)
-				continue
-			}
-		}
-		if isLiveManager(&artifacts.Metadata, artifacts.Token, client) {
-			meta := artifacts.Metadata
-			return nil, &ClaimLockError{AlreadyRunning: true, Metadata: &meta, Port: meta.Port}
-		}
-		if platform.IsPIDAlive(artifacts.Metadata.Pid) {
-			time.Sleep(100 * time.Millisecond)
-			continue
-		}
-		releaseMarkerRaw, _ := io.ReadFile(filepath.Join(path, state.LockReleaseMarkerName))
-		if isReleaseMarker(releaseMarkerRaw, artifacts.Metadata.InstanceID, artifacts.Token) &&
-			ageMs < managerStartupGraceMs {
-			time.Sleep(25 * time.Millisecond)
-			continue
-		}
-		if err := quarantineStaleLock(io, path, runtimeDirectory); err != nil {
-			return nil, &ClaimLockError{Message: err.Error()}
+			return func() { f.Close() }, nil
 		}
 	}
+}
+
+// claimStep is one attempt. It returns a handle, an error, or a time to wait
+// before looking again.
+func claimStep(io fileio.FileIO, runtimeDirectory, path string, bootstrapMetadata *state.ManagerMetadata, token string, client HealthcheckClient) (*LockHandle, time.Duration, error) {
+	managedMetadataPath := paths.MetadataPath(runtimeDirectory)
+	managedTokenPath := paths.TokenPath(runtimeDirectory)
+	managedProofPath := paths.ProofPath(runtimeDirectory)
+	managedOwnershipKeyPath := paths.OwnershipKeyPath(runtimeDirectory)
+	bootstrapJSON, err := json.Marshal(bootstrapMetadata)
+	if err != nil {
+		return nil, 0, &ClaimLockError{Message: err.Error()}
+	}
+	created, err := io.CreateExclusive(managedMetadataPath, string(bootstrapJSON))
+	if err != nil {
+		return nil, 0, &ClaimLockError{Message: err.Error()}
+	}
+	if created {
+		key, err := ownershipKey(io, runtimeDirectory)
+		if err != nil {
+			return nil, 0, &ClaimLockError{Message: err.Error()}
+		}
+		if err := io.WriteFile(managedTokenPath, token); err != nil {
+			return nil, 0, &ClaimLockError{Message: err.Error()}
+		}
+		proof := CreateLockOwnershipProof(key, bootstrapMetadata, token)
+		proofJSON, err := json.Marshal(&proof)
+		if err != nil {
+			return nil, 0, &ClaimLockError{Message: err.Error()}
+		}
+		if err := io.WriteFile(managedProofPath, string(proofJSON)); err != nil {
+			return nil, 0, &ClaimLockError{Message: err.Error()}
+		}
+		return &LockHandle{
+			Path:             path,
+			MetadataPath:     managedMetadataPath,
+			TokenPath:        managedTokenPath,
+			ProofPath:        managedProofPath,
+			OwnershipKeyPath: managedOwnershipKeyPath,
+			InstanceID:       bootstrapMetadata.InstanceID,
+		}, 0, nil
+	}
+
+	artifacts := ReadOwnedLockArtifacts(io, path)
+	ageMs := io.AgeMs(path)
+	if artifacts == nil {
+		if io.IsPrivateDirectory(path) && ageMs < managerStartupGraceMs {
+			return nil, 25 * time.Millisecond, nil
+		}
+		if ageMs >= managerStartupGraceMs && abandonedClaim(io, path) {
+			if err := os.Rename(path, fmt.Sprintf("%s.abandoned-%d-%s", path, nowMillis(), uuid.NewString())); err != nil {
+				return nil, 0, &ClaimLockError{Message: err.Error()}
+			}
+			return nil, 0, nil
+		}
+		return nil, 0, &ClaimLockError{Message: "refusing unsafe or malformed manager lock"}
+	}
+
+	if artifacts.Metadata.Port == 0 {
+		// An UNPARSEABLE startedAt must not count as "started just now" —
+		// that made the grace check always true and this loop spun forever.
+		// Treat it as outside the grace window and let liveness decide.
+		withinGrace := false
+		if started, ok := iso8601.ParseMillis(artifacts.Metadata.StartedAt); ok {
+			if d := nowMillis() - started; d > 0 && uint64(d) < managerStartupGraceMs {
+				withinGrace = true
+			}
+		}
+		if withinGrace || platform.IsPIDAlive(artifacts.Metadata.Pid) {
+			return nil, 25 * time.Millisecond, nil
+		}
+	}
+	if isLiveManager(&artifacts.Metadata, artifacts.Token, client) {
+		meta := artifacts.Metadata
+		return nil, 0, &ClaimLockError{AlreadyRunning: true, Metadata: &meta, Port: meta.Port}
+	}
+	if platform.IsPIDAlive(artifacts.Metadata.Pid) {
+		return nil, 100 * time.Millisecond, nil
+	}
+	releaseMarkerRaw, _ := io.ReadFile(filepath.Join(path, state.LockReleaseMarkerName))
+	if isReleaseMarker(releaseMarkerRaw, artifacts.Metadata.InstanceID, artifacts.Token) &&
+		ageMs < managerStartupGraceMs {
+		return nil, 25 * time.Millisecond, nil
+	}
+	if err := quarantineStaleLock(io, path, runtimeDirectory); err != nil {
+		return nil, 0, &ClaimLockError{Message: err.Error()}
+	}
+	return nil, 0, nil
+}
+
+// abandonedClaim reports a lock directory left by a claimer that died between
+// creating it and finishing it: its recorded pid is gone, or it never got as
+// far as writing anything.
+func abandonedClaim(io fileio.FileIO, path string) bool {
+	if !io.IsPrivateDirectory(path) {
+		return false
+	}
+	raw, err := io.ReadFile(filepath.Join(path, "metadata.json"))
+	if err != nil || raw == nil {
+		return false
+	}
+	if strings.TrimSpace(*raw) == "" {
+		token, err := io.ReadFile(filepath.Join(path, "token"))
+		return err == nil && token == nil
+	}
+	var metadata state.ManagerMetadata
+	if json.Unmarshal([]byte(*raw), &metadata) != nil || metadata.Pid <= 1 {
+		return false
+	}
+	return !platform.IsPIDAlive(metadata.Pid)
 }

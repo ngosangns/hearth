@@ -1,0 +1,83 @@
+// Regression tests for defects found by the formal checks (formal/README.md).
+// Each one fails on the code before its fix.
+package supervisor
+
+import (
+	"github.com/ngosangns/hearth/go/internal/catalog"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// G: real processes. A server adopted from someone else's process group must be
+// stopped without signalling the rest of that group.
+func TestRegressionStopSignalsForeignGroup(t *testing.T) {
+	cmd := exec.Command("sh", "-c", "sleep 301 & echo $!; sleep 302 & echo $!; wait")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); _ = cmd.Wait() }()
+	buf := make([]byte, 64)
+	text := ""
+	for strings.Count(text, "\n") < 2 {
+		n, err := out.Read(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text += string(buf[:n])
+	}
+	pids := strings.Fields(text)
+	server, _ := strconv.ParseInt(pids[0], 10, 64)
+	bystander, _ := strconv.ParseInt(pids[1], 10, 64)
+	time.Sleep(200 * time.Millisecond)
+	obs, err := observedSystemProcessWithCommand(server)
+	if err != nil || obs == nil {
+		t.Fatal("no server", err)
+	}
+	s := NewProcessSupervisor(newFakeHost(oneServiceCatalog(argvVerified("x", catalog.ReadinessSpec{Kind: "process"}))), DefaultSupervisorOptions(t.TempDir(), t.TempDir(), nil))
+	if err := s.terminatePosixTree(server, obs.record.StartIdentity, obs.record.Pgid, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if o, _ := observedSystemProcessWithCommand(bystander); o == nil {
+		t.Errorf("stopping pid %d killed bystander %d in its group", server, bystander)
+	}
+}
+
+// F: a child forked while the stop is in progress must not survive a "successful" stop.
+func TestRegressionLateForkSurvivesStop(t *testing.T) {
+	cmd := exec.Command("sh", "-c", `trap 'sleep 303 >/dev/null 2>&1 & echo $!; exit 0' TERM; echo ready; while :; do sleep 0.1; done`)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); _ = cmd.Wait() }()
+	buf := make([]byte, 64)
+	_, _ = out.Read(buf)
+	leader := int64(cmd.Process.Pid)
+	obs, _ := observedSystemProcessWithCommand(leader)
+	got := make(chan int64, 1)
+	go func() {
+		n, _ := out.Read(buf)
+		p, _ := strconv.ParseInt(strings.TrimSpace(string(buf[:n])), 10, 64)
+		got <- p
+		_ = cmd.Wait()
+	}()
+	s := NewProcessSupervisor(newFakeHost(oneServiceCatalog(argvVerified("x", catalog.ReadinessSpec{Kind: "process"}))), DefaultSupervisorOptions(t.TempDir(), t.TempDir(), nil))
+	s.options.TerminationGraceMs = 2000
+	s.options.ReadinessBackoffMs = 100
+	if err := s.terminatePosixTree(leader, obs.record.StartIdentity, leader, nil); err != nil {
+		t.Fatal(err)
+	}
+	child := <-got
+	time.Sleep(200 * time.Millisecond)
+	if o, _ := observedSystemProcessWithCommand(child); o != nil && child > 1 {
+		t.Errorf("stop reported success but late child %d is alive", child)
+	}
+}

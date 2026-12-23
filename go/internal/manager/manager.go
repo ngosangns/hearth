@@ -362,19 +362,22 @@ func (m *HearthManager) ReloadCatalog(next catalog.ServiceCatalog) (*ReloadOutco
 
 	stopped := []string{}
 	var failures []ReloadFailure
+	retiring := []string{}
 	for _, serviceID := range removedIDs {
-		if !defaultDaemonOwned(previous, serviceID) {
-			continue
+		if defaultDaemonOwned(previous, serviceID) {
+			retiring = append(retiring, serviceID)
 		}
-		m.stateMu.Lock()
-		st := m.state.Services[serviceID]
-		m.stateMu.Unlock()
-		if st == nil || !supervisor.IsActiveState(st.ActualState) {
-			continue
-		}
-		if err := m.supervisor.Stop(serviceID, nil); err != nil {
+	}
+	// No start of a service being removed may begin until the swap is done:
+	// one accepted while these stops run would leave a process that the new
+	// catalog cannot name, so nothing could stop it.
+	release := m.supervisor.Retire(retiring)
+	defer release()
+	for _, serviceID := range retiring {
+		did, err := m.supervisor.StopIfActive(serviceID)
+		if err != nil {
 			failures = append(failures, ReloadFailure{ServiceID: serviceID, Error: err.Error()})
-		} else {
+		} else if did {
 			stopped = append(stopped, serviceID)
 		}
 	}
@@ -593,6 +596,38 @@ func (e *BootstrapError) Error() string {
 	return e.Message
 }
 
+// settleInterruptedRows ends the rows a previous daemon left in flight with no
+// process identity: nothing is driving them and reconcile only reads rows that
+// have one. It runs before the port is published, so no operation can race it.
+func settleInterruptedRows(loaded *state.PersistedManagerState) bool {
+	changed := false
+	for id, row := range loaded.Services {
+		if row.Identity != nil {
+			continue
+		}
+		switch row.ActualState {
+		case state.ActualQueuedStart, state.ActualPreparing, state.ActualStarting, state.ActualStopping:
+		default:
+			continue
+		}
+		next := *row
+		next.UpdatedAt = now()
+		next.CurrentOperationID = nil
+		if row.DesiredState == state.DesiredRunning {
+			next.ActualState = state.ActualFailed
+			next.Readiness = state.ReadinessFailed
+			message := "The daemon stopped while this service was " + string(row.ActualState)
+			next.Error = &message
+		} else {
+			next.ActualState = state.ActualStopped
+			next.Readiness = state.ReadinessUnknown
+		}
+		loaded.Services[id] = &next
+		changed = true
+	}
+	return changed
+}
+
 // Bootstrap boots a HearthManager: validates the catalog, claims the runtime
 // lock, wires every store and the supervisor, binds a loopback port and starts
 // serving. The caller owns the returned manager and must Shutdown it.
@@ -677,9 +712,13 @@ func Bootstrap(options HearthManagerOptions) (*HearthManager, error) {
 
 	bootstrapErr := func() error {
 		loaded := stateStore.Load()
+		interrupted := settleInterruptedRows(loaded)
 		manager.stateMu.Lock()
 		manager.state = loaded
 		manager.stateMu.Unlock()
+		if interrupted {
+			manager.persist()
+		}
 
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {

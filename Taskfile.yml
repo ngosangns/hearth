@@ -17,6 +17,11 @@ tasks:
       - go vet ./...
       - test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
 
+  formal:
+    desc: TLA+ models, model-based/property/regression tests with -race, and fuzzing (needs Java 11+)
+    cmds:
+      - formal/check.sh
+
   install:
     desc: Build release hearth (ad-hoc signed on macOS) and symlink ~/.local/bin/hearth to it
     dir: go

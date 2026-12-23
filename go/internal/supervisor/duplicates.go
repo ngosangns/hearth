@@ -121,8 +121,11 @@ func SelectDuplicateDaemons(processes []LiveProcess, role DaemonRole, selfPid in
 }
 
 func isDuplicateDaemon(p LiveProcess, role DaemonRole) bool {
+	// `hearth smp` carries no root on its command line; its HOME decides which
+	// ~/.hearth/shared it serves.
 	if role.Shared && isSmpDaemon(p.Command) {
-		return true
+		home, known := livePidHome(p.Pid)
+		return !known || pathsEqual(filepath.Join(home, ".hearth", "shared"), role.Root)
 	}
 	return daemonServesRoot(p, role.Root)
 }
@@ -138,6 +141,33 @@ func lsofProcessCwd(pid int64) (string, bool) {
 	}
 	cwd, ok := ParseLsofCwdMap(out)[pid]
 	return cwd, ok
+}
+
+// livePidHome reads another process's HOME. ok is false when the environment
+// cannot be read. A package variable so tests can stand in for it.
+var livePidHome = processHome
+
+func processHome(pid int64) (string, bool) {
+	id := strconv.FormatInt(pid, 10)
+	if environ, err := os.ReadFile("/proc/" + id + "/environ"); err == nil {
+		for _, entry := range strings.Split(string(environ), "\x00") {
+			if home, ok := strings.CutPrefix(entry, "HOME="); ok {
+				return home, true
+			}
+		}
+		return "", false
+	}
+	// BSD `ps -E` appends the environment to the command line.
+	code, out, err := runPs([]string{"ps", "-E", "-ww", "-o", "command=", "-p", id})
+	if err != nil || code != 0 {
+		return "", false
+	}
+	for _, field := range strings.Fields(out) {
+		if home, ok := strings.CutPrefix(field, "HOME="); ok {
+			return home, true
+		}
+	}
+	return "", false
 }
 
 // daemonServesRoot reports whether p is a project daemon for root. A daemon

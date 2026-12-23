@@ -10,6 +10,8 @@ package manager
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"time"
 
 	"github.com/ngosangns/hearth/go/internal/fileio"
 	"github.com/ngosangns/hearth/go/internal/omap"
@@ -315,6 +317,16 @@ func (s *AtomicStateStore) Load() *state.PersistedManagerState {
 				}
 			}
 		}
+	} else if err != nil {
+		// Unreadable is not missing: the next save would replace the file, and
+		// with it every identity it holds. Move it aside and say so.
+		aside := fmt.Sprintf("%s.unreadable-%d", s.Path, time.Now().UnixNano())
+		if renameErr := os.Rename(s.Path, aside); renameErr != nil {
+			s.report(fmt.Sprintf("cannot read %s: %v (and cannot move it aside: %v)", s.Path, err, renameErr))
+		} else {
+			s.report(fmt.Sprintf("cannot read %s: %v; moved to %s", s.Path, err, aside))
+		}
+		return &state.PersistedManagerState{Version: state.StateVersion, Services: map[string]*state.ServiceLifecycleState{}}
 	} else if raw == nil {
 		// Missing file is not corrupt — start clean without quarantining.
 		return &state.PersistedManagerState{Version: state.StateVersion, Services: map[string]*state.ServiceLifecycleState{}}
