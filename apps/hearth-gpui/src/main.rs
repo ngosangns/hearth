@@ -6293,6 +6293,7 @@ const DEV_COMMANDS: &[&str] = &[
     "pane",
     "hover",
     "nav",
+    "shared",
     "panel",
     "overlay",
     "state",
@@ -6424,6 +6425,12 @@ fn dev_commands() -> Vec<ns_ui::DevCommand> {
             "Row index. Omit it to clear the hover.",
         ),
         ns_ui::DevCommand::new("nav", "Show the navigation column.", true),
+        ns_ui::DevCommand::new("shared", "Select a row of the shared list.", true).arg(
+            "index",
+            "integer",
+            true,
+            "Instances in list order, then recipes.",
+        ),
         ns_ui::DevCommand::new("panel", "Open or close the settings column.", true).arg(
             "name",
             "string",
@@ -6558,6 +6565,17 @@ impl ns_ui::DevControl for HearthWindow {
                     .map(|index| index as usize);
                 cx.notify();
                 Ok(serde_json::json!({ "hovered": self.hovered_workspace }))
+            }
+            "shared" => {
+                let index = args
+                    .get("index")
+                    .and_then(serde_json::Value::as_u64)
+                    .ok_or("shared needs index=")? as usize;
+                if self.pane != Pane::Shared || index >= self.instances.len() + self.recipes.len() {
+                    return Err(format!("no shared row {index}"));
+                }
+                self.set_shared_cursor(index, cx);
+                Ok(serde_json::json!({ "row": index }))
             }
             "nav" => {
                 ns_ui::show_nav();
