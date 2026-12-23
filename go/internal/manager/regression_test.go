@@ -260,9 +260,10 @@ func TestRegressionConcurrentClaimOfAStaleLock(t *testing.T) {
 		}
 		var mu sync.Mutex
 		owners := 0
-		var wg sync.WaitGroup
+		var wg, claims sync.WaitGroup
 		for i := 0; i < 6; i++ {
 			wg.Add(1)
+			claims.Add(1)
 			go func() {
 				defer wg.Done()
 				// Port 0 and a live pid: the losers wait, so they are given up on.
@@ -270,6 +271,7 @@ func TestRegressionConcurrentClaimOfAStaleLock(t *testing.T) {
 				done := make(chan error, 1)
 				dir := rt
 				go func() {
+					defer claims.Done()
 					_, err := ClaimLock(io, dir, &next, "tok-"+next.InstanceID, NewHTTPHealthcheck(&http.Client{}))
 					done <- err
 				}()
@@ -289,8 +291,13 @@ func TestRegressionConcurrentClaimOfAStaleLock(t *testing.T) {
 		n := owners
 		mu.Unlock()
 		// Release the waiters: a lock directory they refuse ends their loop.
-		_ = os.RemoveAll(rt)
-		_ = os.WriteFile(rt, nil, 0o600)
+		// A waiter can recreate the directory between the two calls, so retry, and
+		// let every claimer return before TempDir cleanup runs.
+		regressionWait(t, "runtime directory replaced", 10*time.Second, func() bool {
+			_ = os.RemoveAll(rt)
+			return os.WriteFile(rt, nil, 0o600) == nil
+		})
+		claims.Wait()
 		if n != 1 {
 			t.Fatalf("round %d: %d claimers own the lock", round, n)
 		}
