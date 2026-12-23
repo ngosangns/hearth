@@ -36,8 +36,8 @@ type SharedAttachment struct {
 }
 
 // SharedInstance is a registered `name@version` singleton. `recipe` is the
-// snapshot taken at registration — installs never consult the remote registry
-// again for this instance.
+// snapshot taken at registration — installs never re-read the catalog for this
+// instance.
 type SharedInstance struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`

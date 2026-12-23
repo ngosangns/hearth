@@ -1,7 +1,7 @@
 ---
 name: hearth
 kind: playbook
-description: Operate this project's local dev services (start/stop/status/logs) through hearth CLI skill scripts instead of raw kill/pkill/docker/task. No MCP surface — use scripts/ or `hearth` directly.
+description: Operate this project's local dev services (start/stop/status/logs) and create or edit the local shared catalog through hearth CLI skill scripts instead of raw kill/pkill/docker/task. No MCP surface — use scripts/ or `hearth` directly.
 ---
 
 # Hearth
@@ -32,11 +32,13 @@ Binary: `$HEARTH_BIN` or `~/.local/bin/hearth`.
 | `scripts/shared-list.sh [--json] [--reveal]` | free |
 | `scripts/shared-status.sh [--json] [--reveal]` | free |
 | `scripts/shared-connection.sh <service> [--json] [--reveal]` | free |
+| `scripts/catalog.sh path\|validate\|get` | free |
+| `scripts/catalog.sh init\|set\|remove` | user asked |
 | `scripts/hearth.sh <any hearth subcommand>` | see below |
 
 ### Mutate rule
 
-Run a command that changes a process or a file only when the user asked for that action in the current task. That includes `start`, `stop`, `restart`, `manager ensure|stop|restart|reload`, `shared ensure|attach|detach|install|start|stop|remove`, `cleanup`, `update` without `--check`, and `skill install`. Never start something to see if it works.
+Run a command that changes a process or a file only when the user asked for that action in the current task. That includes `start`, `stop`, `restart`, `manager ensure|stop|restart|reload`, `shared ensure|attach|detach|install|start|stop|remove`, `catalog.sh init|set|remove`, `cleanup`, `update` without `--check`, and `skill install`. Never start something to see if it works.
 
 `manager ensure` and `shared ensure` can start a daemon. Prefer `manager status` and `shared status` to look.
 
@@ -60,7 +62,9 @@ Run a command that changes a process or a file only when the user asked for that
 
 **Find URLs.** `scripts/urls.sh` or `scripts/urls.sh <service>`. A finished one-shot can still have a URL.
 
-**Shared recipes and connection, masked.** `scripts/shared-list.sh` is the remote catalog. `scripts/shared-connection.sh <service>` is this project's connection. `scripts/shared-status.sh` is the instance list. Add `--reveal` only when the user asked for the password or URL.
+**Shared recipes and connection, masked.** `scripts/shared-list.sh` reads the local catalog at `~/.hearth/shared/catalog.json`. `scripts/shared-connection.sh <service>` is this project's connection. `scripts/shared-status.sh` is the instance list. Add `--reveal` only when the user asked for the password or URL.
+
+**Create or edit that catalog.** `scripts/catalog.sh` does not need a project `hearth.yaml` and does not start smp. `path` prints the file. `validate` checks it. `get <name>@<version>` prints one recipe, secrets masked. `init` creates `{ "version": 1, "services": {} }` only when the file is missing. `set <name>@<version> <recipe.json>` adds a recipe; replacing an existing version needs `--yes`. `remove <name>@<version> --yes` drops that version from the file. An installed instance keeps the recipe it was registered with. A recipe object needs `artifacts.darwin-arm64` (`url` or `script`, not both), `run`, and `readiness`. The shape is in `docs/shared-services.md`. `HEARTH_SHARED_CATALOG` is a filesystem path that replaces the default file for that process.
 
 **List workspaces.** `hearth workspaces list --json`. Read-only. A missing file is an empty list.
 
@@ -76,7 +80,7 @@ With `--json`, a failure prints `{"error":{code,exit,message,hint?}}` on stdout.
 | 5 | failed | Read logs or `hearth operation get <id>`. |
 | 6 | needs-confirm | Re-run with `--yes` only after the user confirmed. |
 | 7 | unauthorized | The token does not match. Do not delete state. Tell the user. |
-| 8 | conflict | `skill check` found drift. Reinstall only if the user asked. |
+| 8 | conflict | `skill check` found drift, or `catalog init` found a catalog file already. Do not replace that file. Reinstall the skill only if the user asked. |
 
 ## Verify
 

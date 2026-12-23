@@ -35,7 +35,7 @@ use controls::{
 use ely_gpui_component::data_display::{Badge, Tone as BadgeTone};
 use ely_gpui_component::feedback::{ToastViewport, Toaster};
 use ely_gpui_component::forms::Switch;
-use ely_gpui_component::layout::{ScrollArea, Scrollbar};
+use ely_gpui_component::layout::Scrollbar;
 use ely_gpui_component::menus::{ContextMenu, Menu, MenuItem};
 use ely_gpui_component::motion::Spinner;
 use ely_gpui_component::navigation::{Command, CommandPalette};
@@ -52,11 +52,10 @@ use gpui::{
 };
 use logbuf::{LogFetch, LogPage};
 use ns_ui::{
-    IconTone, SIDEBAR_ROW_H, SIDEBAR_SECTION_H, SidebarKey, Tone, awareness, button, chrome_busy,
-    icon_button, quiet_button, quiet_button_md, settings_rail, side_column, sidebar_actions,
-    sidebar_button, sidebar_empty, sidebar_keys, sidebar_reveal, sidebar_row,
-    sidebar_scroll_tracked, sidebar_section, sidebar_step, skeleton_list, spinner, tab_strip,
-    theme, working_row,
+    IconTone, SIDEBAR_ROW_H, SIDEBAR_SECTION_H, SidebarKey, Tone, button, chrome_busy, icon_button,
+    quiet_button, quiet_button_md, settings_rail, side_column, sidebar_actions, sidebar_button,
+    sidebar_empty, sidebar_keys, sidebar_reveal, sidebar_row, sidebar_scroll_tracked,
+    sidebar_section, sidebar_step, skeleton_list, spinner, tab_strip, theme, working_row,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -2440,37 +2439,29 @@ impl HearthWindow {
     }
 
     fn shared_rows(&self, mut list: gpui::Div, focused: bool, cx: &mut Context<Self>) -> gpui::Div {
-        list = list.child(sidebar_section("Instances").count(self.instances.len()));
+        let in_use = self.shared_cache.in_use.clone();
+        let idle = self.shared_cache.idle.clone();
+        list = list.child(sidebar_section("In use").count(in_use.len()));
         if self.instances.is_empty() {
             list = list.child(sidebar_empty("No instances"));
+        } else if in_use.is_empty() {
+            list = list.child(sidebar_empty("None in use"));
         }
-        for (index, instance) in self.instances.iter().enumerate() {
-            let id = instance.id.clone();
-            let state = if instance.actual.is_empty() {
-                "Unknown state".to_string()
-            } else {
-                instance.actual.clone()
-            };
-            let selected = self.shared_pick == Some(index);
-            let focus = self.list_focus.clone();
-            list = list.child(
-                sidebar_row(SharedString::from(format!("inst-{index}")), id.clone())
-                    .icon("server")
-                    .selected(selected)
-                    .kbd(focused && selected)
-                    .status(instance_tone(&instance.actual), Some(state.clone().into()))
-                    .tooltip(id, Some(state.into()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        focus.focus(window, cx);
-                        this.shared_pick = Some(index);
-                        this.recipe_pick = None;
-                        cx.notify();
-                    })),
-            );
+        for index in in_use {
+            list = list.child(self.instance_sidebar_row(index, focused, cx));
         }
-        list = list.child(sidebar_section("Recipes").count(self.recipes.len()));
+        if !self.instances.is_empty() {
+            list = list.child(sidebar_section("Not in use").count(idle.len()));
+            if idle.is_empty() {
+                list = list.child(sidebar_empty("All in use"));
+            }
+            for index in idle {
+                list = list.child(self.instance_sidebar_row(index, focused, cx));
+            }
+        }
+        list = list.child(sidebar_section("Catalog").count(self.recipes.len()));
         if self.recipes.is_empty() {
-            list = list.child(sidebar_empty("No recipes"));
+            list = list.child(sidebar_empty("Catalog is empty"));
         }
         for (index, (name, version)) in self.recipes.iter().enumerate() {
             let name = name.clone();
@@ -2487,13 +2478,39 @@ impl HearthWindow {
                     .tooltip(full, None)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         focus.focus(window, cx);
-                        this.recipe_pick = Some(index);
-                        this.shared_pick = None;
-                        cx.notify();
+                        this.select_shared_recipe(index, cx);
                     })),
             );
         }
         list
+    }
+
+    fn instance_sidebar_row(
+        &self,
+        index: usize,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let instance = &self.instances[index];
+        let id = instance.id.clone();
+        let state = if instance.actual.is_empty() {
+            "Unknown state".to_string()
+        } else {
+            instance.actual.clone()
+        };
+        let detail = format!("{state} · {}", workspace_count(instance.attachments.len()));
+        let selected = self.shared_pick == Some(index);
+        let focus = self.list_focus.clone();
+        sidebar_row(SharedString::from(format!("inst-{index}")), id.clone())
+            .icon("server")
+            .selected(selected)
+            .kbd(focused && selected)
+            .status(instance_tone(&instance.actual), Some(state.into()))
+            .tooltip(id, Some(detail.into()))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                focus.focus(window, cx);
+                this.select_shared_instance(index, cx);
+            }))
     }
 
     fn on_sidebar_key(&mut self, key: SidebarKey, cx: &mut Context<Self>) {
@@ -2518,7 +2535,10 @@ impl HearthWindow {
                 }
             }
             Pane::Shared => {
-                let len = self.instances.len() + self.recipes.len();
+                self.refresh_caches();
+                let len = self.shared_cache.in_use.len()
+                    + self.shared_cache.idle.len()
+                    + self.recipes.len();
                 let current = self.shared_cursor();
                 let Some(index) = sidebar_step(current, len, key) else {
                     return;
@@ -2531,40 +2551,84 @@ impl HearthWindow {
         }
     }
 
-    fn shared_cursor(&self) -> Option<usize> {
-        if let Some(index) = self.shared_pick {
-            Some(index)
-        } else {
-            self.recipe_pick.map(|index| self.instances.len() + index)
-        }
-    }
-
-    fn set_shared_cursor(&mut self, index: usize, cx: &mut Context<Self>) {
-        let instances = self.instances.len();
-        if index < instances {
-            self.shared_pick = Some(index);
-            self.recipe_pick = None;
-        } else {
-            self.shared_pick = None;
-            self.recipe_pick = Some(index - instances);
-        }
+    fn select_shared_instance(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.shared_pick = Some(index);
+        self.recipe_pick = None;
+        self.open_shared_log(cx);
+        // A narrow window hides the center column. Selecting a row opens it.
+        ns_ui::show_detail();
         cx.notify();
     }
 
-    /// Points from the top of the shared list to the row at a flat index.
-    fn shared_top(&self, index: usize) -> f32 {
-        let instances = self.instances.len();
-        let instance_block = SIDEBAR_SECTION_H
-            + if instances == 0 {
-                SIDEBAR_ROW_H
-            } else {
-                instances as f32 * SIDEBAR_ROW_H
-            };
-        if index < instances {
-            SIDEBAR_SECTION_H + index as f32 * SIDEBAR_ROW_H
-        } else {
-            instance_block + SIDEBAR_SECTION_H + (index - instances) as f32 * SIDEBAR_ROW_H
+    fn select_shared_recipe(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.shared_pick = None;
+        self.recipe_pick = Some(index);
+        if self.log_shared {
+            self.clear_log();
         }
+        ns_ui::show_detail();
+        cx.notify();
+    }
+
+    fn shared_cursor(&self) -> Option<usize> {
+        let in_use = &self.shared_cache.in_use;
+        let idle = &self.shared_cache.idle;
+        if let Some(index) = self.shared_pick {
+            if let Some(pos) = in_use.iter().position(|item| *item == index) {
+                return Some(pos);
+            }
+            if let Some(pos) = idle.iter().position(|item| *item == index) {
+                return Some(in_use.len() + pos);
+            }
+            return None;
+        }
+        self.recipe_pick
+            .map(|index| in_use.len() + idle.len() + index)
+    }
+
+    fn set_shared_cursor(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.refresh_caches();
+        let in_use = self.shared_cache.in_use.len();
+        let slots = in_use + self.shared_cache.idle.len();
+        if index < in_use {
+            let instance = self.shared_cache.in_use[index];
+            self.select_shared_instance(instance, cx);
+        } else if index < slots {
+            let instance = self.shared_cache.idle[index - in_use];
+            self.select_shared_instance(instance, cx);
+        } else {
+            self.select_shared_recipe(index - slots, cx);
+        }
+    }
+
+    /// Points from the top of the shared list to the row at a flat index.
+    /// Empty placeholder rows take height and are not part of the index.
+    fn shared_top(&self, index: usize) -> f32 {
+        let in_use = self.shared_cache.in_use.len();
+        let idle = self.shared_cache.idle.len();
+        let mut y = SIDEBAR_SECTION_H;
+        if self.instances.is_empty() {
+            y += SIDEBAR_ROW_H;
+            y += SIDEBAR_SECTION_H;
+            return y + index as f32 * SIDEBAR_ROW_H;
+        }
+        if in_use == 0 {
+            y += SIDEBAR_ROW_H;
+        }
+        if index < in_use {
+            return y + index as f32 * SIDEBAR_ROW_H;
+        }
+        y += in_use as f32 * SIDEBAR_ROW_H;
+        y += SIDEBAR_SECTION_H;
+        if idle == 0 {
+            y += SIDEBAR_ROW_H;
+        }
+        let after = index - in_use;
+        if after < idle {
+            return y + after as f32 * SIDEBAR_ROW_H;
+        }
+        y += idle as f32 * SIDEBAR_ROW_H;
+        y + SIDEBAR_SECTION_H + (after - idle) as f32 * SIDEBAR_ROW_H
     }
 }
 
@@ -2613,10 +2677,15 @@ impl Render for HearthWindow {
         let pane = self.pane;
         let sidebar = self.sidebar_column(window, cx);
 
-        let title = self
-            .root()
-            .map(|path| ns_ui::display_path(&path))
-            .unwrap_or_else(|| "Hearth".into());
+        // Shared is machine-wide. The column title stays "Shared" so it does
+        // not keep showing the workspace folder that was open before.
+        let title = if pane == Pane::Shared {
+            "Shared".to_string()
+        } else {
+            self.root()
+                .map(|path| ns_ui::display_path(&path))
+                .unwrap_or_else(|| "Hearth".into())
+        };
         let mut body = div().flex().flex_col().gap_1();
         if pane == Pane::Workspaces {
             body = workspace_body(self, body, cx);
@@ -3454,13 +3523,6 @@ fn workspace_body(
 
 /// Xs spinner width. Present on every row so the mark does not change height or columns.
 const PENDING_SLOT: f32 = 12.;
-/// Instance state word plus the reserved spinner. Fixed so a pending word does not move the actions.
-const INSTANCE_STATE_COL: f32 = 128.;
-/// Daemon status row. The start button is absent while smp is up, and the height stays.
-const DAEMON_ROW_H: f32 = 32.;
-/// "Used by" header plus the scrolling attachment list, at its tallest.
-const SHARED_DETAIL_BLOCK: f32 = 260.;
-const DETAIL_LIST_MAX: f32 = 220.;
 
 fn row_spinner(id: SharedString) -> Spinner {
     Spinner::new(id)
@@ -4052,107 +4114,75 @@ fn log_list(window: &HearthWindow) -> impl IntoElement {
     .min_h(px(0.))
 }
 
-/// Height of the log list. A selected instance keeps a details block above the
-/// log, so the list gives that block its max height back.
+/// Height of the log list. The selected instance's details live in the center
+/// column, so the log uses the dock's full height.
 fn log_viewport(window: &HearthWindow) -> f32 {
-    let mut height = window.view_h - 74.;
-    if window.pane == Pane::Shared && window.shared_pick.is_some() {
-        height -= SHARED_DETAIL_BLOCK;
-    }
-    height.max(120.)
+    (window.view_h - 74.).max(120.)
 }
 
-/// Intro, shared daemon, then the three lists. Nothing in an action inserts a
-/// block above those lists: pending work stays on the row that owns it.
+/// Shared daemon toolbar, then the sidebar selection. The lists stay in the
+/// sidebar. Pending work stays on the instance or recipe it belongs to.
 fn shared_body(
     window: &mut HearthWindow,
     mut body: gpui::Div,
     cx: &mut Context<HearthWindow>,
 ) -> gpui::Div {
-    body = body.child(shared_intro());
-    body = body.child(shared_daemon_row(window, cx));
-    let cache = &window.shared_cache;
-    body = body.child(board_section("In use", cache.in_use.len()));
-    if window.instances.is_empty() {
-        body = body.child(awareness(
-            "Add a `shared:` entry to a workspace's hearth.yaml, then start it. Or install a recipe below.",
-        ));
-    } else if cache.in_use.is_empty() {
-        body = body.child(awareness("No instance is in use."));
+    body = body.child(shared_toolbar(window, cx));
+    if let Some(index) = window.shared_pick
+        && index < window.instances.len()
+    {
+        return body.child(instance_panel(window, index, cx));
+    }
+    if let Some(index) = window.recipe_pick
+        && index < window.recipes.len()
+    {
+        return body.child(recipe_panel(window, index, cx));
+    }
+    let (title, detail) = if window.instances.is_empty() && window.recipes.is_empty() {
+        (
+            "No shared services yet",
+            "Recipes live in the local catalog. A workspace uses one by adding a shared: entry to its hearth.yaml.",
+        )
     } else {
-        for index in &cache.in_use {
-            body = body.child(instance_row(window, *index, cx));
-        }
-    }
-    body = body.child(board_section("Not in use", cache.idle.len()));
-    if !window.instances.is_empty() && cache.idle.is_empty() {
-        body = body.child(awareness("Every instance is in use."));
-    } else {
-        for index in &cache.idle {
-            body = body.child(instance_row(window, *index, cx));
-        }
-    }
-    body = body.child(board_section("Available to install", window.recipes.len()));
-    if cache.recipe_groups.is_empty() {
-        body = body.child(awareness("No recipes in the catalog."));
-    }
-    for group in &cache.recipe_groups {
-        body = body.child(recipe_group(window, group, cx));
-    }
-    body
+        (
+            "Select an instance or a recipe",
+            "Instances are installed copies. Recipes are versions in the local catalog.",
+        )
+    };
+    body.child(empty_state("server", title, detail, None))
 }
 
-/// One or two sentences, always in the same place.
-fn shared_intro() -> gpui::Div {
-    let theme = theme();
-    div()
-        .px_2()
-        .pt_1()
-        .pb_2()
-        .min_h(px(36.))
-        .text_xs()
-        .text_color(theme.muted)
-        .child("Shared services run one copy of common infrastructure (databases, caches, storage) for all your workspaces. A workspace uses one by adding a `shared:` entry to its hearth.yaml.")
-}
-
-/// Status of smp, plus Refresh. "Start shared daemon" is only there while it is down.
-/// The row height does not change between those two states.
-fn shared_daemon_row(window: &HearthWindow, cx: &mut Context<HearthWindow>) -> gpui::Div {
+/// Status of smp, plus Refresh. Start is only there while the daemon is down.
+fn shared_toolbar(window: &HearthWindow, cx: &mut Context<HearthWindow>) -> gpui::Div {
     let theme = theme();
     let pending = shared_daemon_pending(&window.inflight);
     let ensure_dim = window.shared_board_locked();
     let refresh_dim = window.dialog_open() || window.busy;
-    let (dot, label) = if window.smp_up {
-        (theme.ok, "Shared daemon running")
-    } else {
-        (theme.err, "Shared daemon not running")
+    let dot = match daemon_dot_tone(window.smp_up, pending) {
+        DaemonDotTone::Running => theme.ok,
+        DaemonDotTone::Stopped => theme.err,
+        DaemonDotTone::Working => theme.warn,
     };
-    let dot = if pending { theme.warn } else { dot };
-    let mut row = div()
-        .h(px(DAEMON_ROW_H))
-        .px_2()
+    let tip = if pending {
+        "Shared daemon working…".to_string()
+    } else if window.smp_up {
+        "Shared daemon running".to_string()
+    } else {
+        "Shared daemon not running".to_string()
+    };
+    let mut controls = div()
         .flex()
+        .flex_wrap()
         .items_center()
-        .gap_2()
-        .border_b_1()
-        .border_color(theme.border)
-        .child(div().w(px(8.)).h(px(8.)).flex_none().rounded_full().bg(dot))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_xs()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(label),
-        )
+        .gap_1()
+        .child(daemon_badge(dot, tip))
         .child(pending_mark(pending, "smp-spin".into()));
     if !window.smp_up {
-        row = row.child(
+        controls = controls.child(
             shared_button(
                 "shared-ensure",
                 "play",
-                "Start shared daemon",
+                "Start",
                 "Run hearth shared ensure. Instances start when a workspace needs them.",
                 Weight::Accent,
                 cx.listener(|this, _, _, cx| this.ensure_shared(cx)),
@@ -4160,12 +4190,12 @@ fn shared_daemon_row(window: &HearthWindow, cx: &mut Context<HearthWindow>) -> g
             .when(ensure_dim, |button| button.opacity(0.4)),
         );
     }
-    row.child(
+    controls = controls.child(
         shared_button(
             "shared-refresh",
             "refresh",
             "Refresh",
-            "Read the shared registry again.",
+            "Read the shared registry and the local catalog again.",
             Weight::Quiet,
             cx.listener(|this, _, _, cx| {
                 if this.dialog_open() || this.busy {
@@ -4175,7 +4205,14 @@ fn shared_daemon_row(window: &HearthWindow, cx: &mut Context<HearthWindow>) -> g
             }),
         )
         .when(refresh_dim, |button| button.opacity(0.4)),
-    )
+    );
+    div()
+        .flex()
+        .items_start()
+        .pb_2()
+        .border_b_1()
+        .border_color(theme.raised)
+        .child(toolbar_group("Shared daemon", controls))
 }
 
 /// A labelled button with a tooltip. The shared pane does not use a control that
@@ -4247,12 +4284,12 @@ fn shared_button(
         )
 }
 
-/// One instance: name, state, ports, install failure, workspace count, and actions.
-fn instance_row(
+/// The selected instance: name, state, actions, then who uses it.
+fn instance_panel(
     window: &HearthWindow,
     index: usize,
     cx: &mut Context<HearthWindow>,
-) -> gpui::Stateful<gpui::Div> {
+) -> gpui::Div {
     let theme = theme();
     let instance = &window.instances[index];
     let text = &window.shared_cache.rows[index];
@@ -4266,20 +4303,19 @@ fn instance_row(
         instance.actual.as_str(),
         "ready" | "running" | "running-unready"
     );
-    let selected = window.shared_pick == Some(index);
-    let chrome = row_chrome(selected, marked, false);
     let force = !instance.attachments.is_empty();
 
-    let mut actions = div().flex().items_center().gap_1();
+    let mut actions = div().flex().flex_wrap().items_center().gap_1();
     if up {
         let stop_id = id.clone();
         let tip = text.stop_tip.clone();
         let message = text.stop_message.clone();
-        actions = actions.child(icon_button(
+        actions = actions.child(shared_button(
             SharedString::from(format!("inst-stop-{index}")),
             "stop",
+            "Stop",
             tip,
-            IconTone::Danger,
+            Weight::Danger,
             cx.listener(move |this, _, _, cx| {
                 this.shared_pick = Some(index);
                 if this.shared_target_locked(&stop_id) {
@@ -4300,11 +4336,12 @@ fn instance_row(
     } else {
         let start_id = id.clone();
         let tip = text.start_tip.clone();
-        actions = actions.child(icon_button(
+        actions = actions.child(shared_button(
             SharedString::from(format!("inst-start-{index}")),
             "play",
+            "Start",
             tip,
-            IconTone::Accent,
+            Weight::Accent,
             cx.listener(move |this, _, _, cx| {
                 this.shared_pick = Some(index);
                 if this.shared_target_locked(&start_id) {
@@ -4326,11 +4363,12 @@ fn instance_row(
     let restart_id = id.clone();
     let tip = text.restart_tip.clone();
     let restart_message = text.restart_message.clone();
-    actions = actions.child(icon_button(
+    actions = actions.child(shared_button(
         SharedString::from(format!("inst-restart-{index}")),
         "restart",
+        "Restart",
         tip,
-        IconTone::Quiet,
+        Weight::Quiet,
         cx.listener(move |this, _, _, cx| {
             this.shared_pick = Some(index);
             if this.shared_target_locked(&restart_id) {
@@ -4351,11 +4389,12 @@ fn instance_row(
     let remove_id = id.clone();
     let tip = text.remove_tip.clone();
     let remove_message = text.remove_message.clone();
-    actions = actions.child(icon_button(
+    actions = actions.child(shared_button(
         SharedString::from(format!("inst-remove-{index}")),
         "trash",
+        "Remove",
         tip,
-        IconTone::Danger,
+        Weight::Danger,
         cx.listener(move |this, _, _, cx| {
             this.shared_pick = Some(index);
             if this.shared_target_locked(&remove_id) {
@@ -4377,80 +4416,35 @@ fn instance_row(
         actions = actions.opacity(0.4);
     }
 
-    let spin_id = SharedString::from(format!("inst-spin-{id}"));
-    let hit = div()
-        .id(SharedString::from(format!("inst-hit-{index}")))
-        .h(px(28.))
-        .flex()
-        .items_center()
-        .gap_2()
-        .cursor_pointer()
-        .child(div().w(px(8.)).h(px(8.)).flex_none().rounded_sm().bg(color))
-        .child(
-            div()
-                .id(SharedString::from(format!("inst-name-{index}")))
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .tooltip(Tooltip::text(id.clone()))
-                .child(id),
-        )
-        .child(
-            div()
-                .w(px(INSTANCE_STATE_COL))
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap_1()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(color)
-                        .child(state_label),
-                )
-                .child(pending_mark(marked, spin_id)),
-        )
-        .child(actions)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.shared_pick = Some(index);
-            this.recipe_pick = None;
-            this.open_shared_log(cx);
-            ns_ui::show_dock();
-        }));
-
-    let mut column = div()
-        .id(SharedString::from(format!("inst-{index}")))
-        .px_2()
-        .rounded_md()
+    let mut panel = div()
+        .pt_3()
         .flex()
         .flex_col()
-        .border_l_2()
-        .border_color(if chrome.accent_edge {
-            theme.accent
-        } else {
-            gpui::Rgba {
-                r: 0.,
-                g: 0.,
-                b: 0.,
-                a: 0.,
-            }
-        })
-        .when(chrome.pending_fill, |row| row.bg(theme.warn_bg))
-        .when(chrome.selected_fill, |row| row.bg(theme.selected))
-        .when(chrome.hover, |row| row.hover(|style| style.bg(theme.hover)))
-        .child(hit)
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .id(SharedString::from(format!("inst-name-{index}")))
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .tooltip(Tooltip::text(id.clone()))
+                        .child(id),
+                )
+                .child(div().text_xs().text_color(color).child(state_label.clone()))
+                .child(pending_mark(
+                    marked,
+                    SharedString::from(format!("inst-spin-{index}")),
+                )),
+        )
         .child(
             div()
                 .id(SharedString::from(format!("inst-facts-{index}")))
-                .w_full()
-                .min_h(px(22.))
-                .px_2()
-                .flex()
-                .items_center()
                 .text_xs()
                 .text_color(theme.muted)
                 .truncate()
@@ -4458,12 +4452,9 @@ fn instance_row(
                 .child(text.facts.clone()),
         );
     if let Some(error) = text.error.clone() {
-        column = column.child(
+        panel = panel.child(
             div()
                 .id(SharedString::from(format!("inst-err-{index}")))
-                .w_full()
-                .h(px(18.))
-                .px_2()
                 .text_xs()
                 .text_color(theme.err)
                 .truncate()
@@ -4471,55 +4462,44 @@ fn instance_row(
                 .child(error),
         );
     }
-    column
+    panel
+        .child(actions)
+        .child(instance_detail(window, index, cx))
 }
 
-/// One service name, with a chip and actions for each version.
-fn recipe_group(
-    window: &HearthWindow,
-    group: &RecipeGroupCache,
-    cx: &mut Context<HearthWindow>,
-) -> gpui::Stateful<gpui::Div> {
+/// The selected catalog version: install it, or copy the hearth.yaml lines.
+fn recipe_panel(window: &HearthWindow, index: usize, cx: &mut Context<HearthWindow>) -> gpui::Div {
     let theme = theme();
-    let mut row = div()
-        .id(SharedString::from(format!("recipe-{}", group.name)))
-        .w_full()
-        .px_2()
-        .py_1()
-        .min_h(px(DAEMON_ROW_H))
+    let Some((name, entry)) = window.shared_cache.recipe_groups.iter().find_map(|group| {
+        group
+            .versions
+            .iter()
+            .find(|row| row.index == index)
+            .map(|row| (group.name.clone(), row))
+    }) else {
+        return empty_state(
+            "plug",
+            "Recipe is not in the catalog",
+            "Refresh the shared list.",
+            None,
+        );
+    };
+    let id = entry.id.clone();
+    let version = entry.version.clone();
+    let installed = entry.installed;
+    let pending = install_pending(&id, &window.inflight);
+    let row_dim = action_blocked(&window.inflight, &[&id], true, None);
+    let install_id = id.clone();
+    let copy_entry = entry.copy_entry.clone();
+    let copy_tip = entry.copy_tip.clone();
+    let install_label = if installed { "Reinstall" } else { "Install" };
+    let install_tip = entry.install_tip.clone();
+    let mut actions = div()
         .flex()
         .flex_wrap()
         .items_center()
-        .gap_2()
-        .rounded_md()
-        .hover(|style| style.bg(theme.hover))
-        .child(
-            div()
-                .id(SharedString::from(format!("recipe-name-{}", group.name)))
-                .w(px(88.))
-                .flex_none()
-                .min_w_0()
-                .truncate()
-                .text_sm()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .tooltip(Tooltip::text(group.name.clone()))
-                .child(group.name.clone()),
-        );
-    for entry in &group.versions {
-        let index = entry.index;
-        let id = entry.id.clone();
-        let pending = install_pending(&id, &window.inflight);
-        let row_dim = action_blocked(&window.inflight, &[&id], true, None);
-        let install_id = id.clone();
-        let copy_entry = entry.copy_entry.clone();
-        let copy_tip = entry.copy_tip.clone();
-        let install_label = if entry.installed {
-            "Reinstall"
-        } else {
-            "Install"
-        };
-        let install_tip = entry.install_tip.clone();
-        let mut actions = div().flex().items_center().gap_1().child(shared_button(
+        .gap_1()
+        .child(shared_button(
             SharedString::from(format!("recipe-install-{index}")),
             "download",
             install_label,
@@ -4541,27 +4521,45 @@ fn recipe_group(
                 );
             }),
         ));
-        actions = actions.child(shared_button(
-            SharedString::from(format!("recipe-copy-{index}")),
-            "copy",
-            "Copy hearth.yaml entry",
-            copy_tip,
-            Weight::Quiet,
-            cx.listener(move |this, _, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copy_entry.clone()));
-                this.message("Copied", cx);
-            }),
-        ));
-        if row_dim {
-            actions = actions.opacity(0.4);
-        }
-        row = row.child(
+    actions = actions.child(shared_button(
+        SharedString::from(format!("recipe-copy-{index}")),
+        "copy",
+        "Copy entry",
+        copy_tip,
+        Weight::Quiet,
+        cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copy_entry.clone()));
+            this.message("Copied", cx);
+        }),
+    ));
+    if row_dim {
+        actions = actions.opacity(0.4);
+    }
+    let state = if installed {
+        "Installed"
+    } else {
+        "Not installed"
+    };
+    div()
+        .pt_3()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
             div()
                 .flex()
-                .flex_none()
                 .items_center()
-                .gap_1()
-                .h(px(28.))
+                .gap_2()
+                .child(
+                    div()
+                        .id(SharedString::from(format!("recipe-name-{index}")))
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .tooltip(Tooltip::text(id.clone()))
+                        .child(name),
+                )
                 .child(
                     div()
                         .px_1p5()
@@ -4570,52 +4568,44 @@ fn recipe_group(
                         .items_center()
                         .rounded_md()
                         .text_xs()
-                        .bg(if entry.installed {
-                            theme.ok_bg
-                        } else {
-                            theme.editor
-                        })
-                        .child(entry.version.clone()),
-                )
-                .child(
-                    div()
-                        .w(px(68.))
-                        .flex_none()
-                        .text_xs()
-                        .text_color(theme.ok)
-                        .child(if entry.installed { "installed" } else { "" }),
+                        .bg(if installed { theme.ok_bg } else { theme.editor })
+                        .child(version),
                 )
                 .child(pending_mark(
                     pending,
                     SharedString::from(format!("recipe-spin-{index}")),
-                ))
-                .child(actions),
-        );
-    }
-    row
+                )),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(if installed { theme.ok } else { theme.muted })
+                .child(state),
+        )
+        .child(actions)
+        .child(div().text_xs().text_color(theme.muted).child(
+            "A workspace uses this version when its hearth.yaml has the copied shared: entry.",
+        ))
 }
 
-/// Selected instance: attachment details, then the same log pane as before.
+/// The selected instance's log. Its details stay in the center column.
 fn shared_dock(window: &mut HearthWindow, cx: &mut Context<HearthWindow>) -> gpui::Div {
-    let mut dock = div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .min_h(px(0.))
-        .overflow_hidden();
-    if let Some(index) = window.shared_pick
-        && index < window.instances.len()
-    {
-        dock = dock.child(instance_detail(window, index, cx));
-    }
     let log = if window.log_shared && !window.log_service.is_empty() {
         log_pane(window, cx).into_any_element()
     } else if let Some(flight) = window.inflight.iter().rev().find(|job| job.shared) {
         action_panel(&flight.label, true).into_any_element()
+    } else if window.recipe_pick.is_some() {
+        log_placeholder("A recipe has no log. Select an instance.").into_any_element()
     } else {
         log_placeholder("Select an instance to show its log.").into_any_element()
     };
-    dock.child(div().flex_1().min_h(px(0.)).overflow_hidden().child(log))
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .min_h(px(0.))
+        .overflow_hidden()
+        .child(log)
 }
 
 fn instance_detail(
@@ -4625,7 +4615,7 @@ fn instance_detail(
 ) -> gpui::Div {
     let theme = theme();
     let count = window.instances[index].attachments.len();
-    let mut list = div().flex().flex_col().gap_1().px_3().pb_2();
+    let mut list = div().flex().flex_col().gap_1();
     if count == 0 {
         list = list.child(
             div()
@@ -4637,29 +4627,23 @@ fn instance_detail(
     for att_index in 0..count {
         list = list.child(attachment_row(window, index, att_index, cx));
     }
+    // The center column already scrolls. A second list here used to sit above
+    // the log in the dock and capped at 220px.
     div()
-        .flex_shrink_0()
         .flex()
         .flex_col()
-        .border_b_1()
+        .gap_2()
+        .pt_2()
+        .border_t_1()
         .border_color(theme.border)
-        .bg(theme.panel)
         .child(
             div()
-                .h(px(32.))
-                .px_3()
-                .flex()
-                .items_center()
-                .text_sm()
+                .text_xs()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.muted)
                 .child("Used by"),
         )
-        .child(
-            ScrollArea::new("shared-used-by")
-                .vertical()
-                .max_h(px(DETAIL_LIST_MAX))
-                .child(list),
-        )
+        .child(list)
 }
 
 fn attachment_row(
@@ -4813,21 +4797,6 @@ fn attachment_row(
     }
     block
 }
-/// Title and count badge that head a shared-board section. The service board
-/// uses the collapsible `group_header` with the same text and badge.
-fn section_head(title: &str, count: usize) -> gpui::Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .child(
-            div()
-                .text_xs()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(title.to_string()),
-        )
-        .child(Badge::new(SharedString::from(count.to_string())))
-}
 
 /// A labeled cluster of toolbar controls. The caption sits above the buttons so
 /// daemon actions, service actions, and view options stay distinct when the
@@ -4977,17 +4946,6 @@ fn exit_status_line(line: &str) -> bool {
         return false;
     };
     !code.is_empty() && code.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-fn board_section(title: &str, count: usize) -> gpui::Div {
-    div()
-        .mt_2()
-        .px_2()
-        .h(px(28.))
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(section_head(title, count))
 }
 
 const HIDE_DISABLED_KEY: &str = "hearth.hideDisabledServices";
@@ -5314,7 +5272,9 @@ fn load_board(root: &str) -> Board {
     let catalog = catalog::parse_catalog(&catalog_text);
     let (services, note) = match serde_json::from_str::<StatusFile>(&status.stdout) {
         Ok(file) => {
-            let mut services: Vec<Service> = file
+            // The daemon lists services in document order; re-sorting by state
+            // would move a row every time its status changes.
+            let services: Vec<Service> = file
                 .services
                 .into_iter()
                 .map(|service| Service {
@@ -5322,7 +5282,6 @@ fn load_board(root: &str) -> Board {
                     state: service.actual_state,
                 })
                 .collect();
-            sort_services(&mut services);
             (services, String::new())
         }
         Err(_) => (stopped_services(&catalog), status.text()),
@@ -5857,26 +5816,16 @@ fn find_workspace(workspaces: &[store::Workspace], root: &str) -> Option<usize> 
         .position(|row| root_key(&row.path) == want)
 }
 
-fn sort_services(services: &mut [Service]) {
-    services.sort_by(|left, right| {
-        state_rank(&left.state)
-            .cmp(&state_rank(&right.state))
-            .then_with(|| left.id.cmp(&right.id))
-    });
-}
-
 /// Catalog rows for a daemon that did not return status JSON. `stopped` is the
 /// same stand-in the previous window used when a catalog id had no live row.
 fn stopped_services(catalog: &Catalog) -> Vec<Service> {
-    let mut services: Vec<Service> = offline_ids(catalog)
+    offline_ids(catalog)
         .into_iter()
         .map(|id| Service {
             id,
             state: "stopped".into(),
         })
-        .collect();
-    sort_services(&mut services);
-    services
+        .collect()
 }
 
 /// Live rows show Stop. Everything else, including a failed or externally owned
@@ -5892,16 +5841,6 @@ fn service_shows_stop(state: &str) -> bool {
             | "ready"
             | "stopping"
     )
-}
-
-fn state_rank(state: &str) -> u8 {
-    match state {
-        "failed" | "crashed" => 0,
-        "starting" | "stopping" | "preparing" | "queued-start" => 1,
-        "externally-owned" => 2,
-        "ready" | "running" | "running-unready" => 3,
-        _ => 4,
-    }
 }
 
 fn state_color(state: &str) -> gpui::Rgba {

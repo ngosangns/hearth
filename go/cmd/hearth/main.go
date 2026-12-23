@@ -126,13 +126,12 @@ func runSmpSubcommand(rest []string) int {
 		return cli.ReportFailure(stdio(), rest, &cli.LocalctlError{ExitCode: cli.ExitUsage, Message: "usage: hearth smp"})
 	}
 	root := shared.SharedRoot()
-	// Dev/test escape hatch: point smp at a local registry file instead of the
-	// pinned GitHub URL.
-	var catalogURL *string
-	if v := os.Getenv("HEARTH_SHARED_CATALOG_URL"); v != "" {
-		catalogURL = &v
+	// Optional filesystem path. Empty uses <root>/catalog.json. A URL is rejected.
+	var catalogPath *string
+	if v := os.Getenv("HEARTH_SHARED_CATALOG"); v != "" {
+		catalogPath = &v
 	}
-	ctx, err := shared.NewContext(root, catalogURL)
+	ctx, err := shared.NewContext(root, catalogPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hearth smp: cannot open %s: %v\n", root, err)
 		return 1

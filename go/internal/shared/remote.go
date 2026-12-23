@@ -1,33 +1,15 @@
-// Remote catalog types — the document fetched over HTTPS listing available
-// shared-service recipes. Tarball sha256s live inside it, so the file's own
-// integrity is exactly TLS's.
+// Shared catalog types. The user writes catalog.json; LocalCatalog reads that
+// file and does not fetch or merge another document into it.
 package shared
 
 import (
-	_ "embed"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/ngosangns/hearth/go/internal/catalog"
 )
-
-const fetchTimeout = 20 * time.Second
-const cacheFileName = "catalog.json"
-
-// embeddedCatalog is the repo-root `catalog.json` baked into the binary — the
-// same document the pinned URL serves (write-catalog.py writes both). Last
-// resort when the registry is unreachable and nothing is cached yet: the URL
-// 404s for a private repo (raw.githubusercontent.com needs auth), so without
-// this the catalog endpoint can never answer on a first run.
-//
-//go:embed catalog.json
-var embeddedCatalog string
 
 // SharedArtifact is where the darwin-arm64 tarball comes from. Exactly one of
 // URL or Script.
@@ -193,17 +175,33 @@ func (d *SharedCatalogDocument) Recipe(name, version string) *SharedRecipe {
 	return &r
 }
 
-// RemoteCatalog caches and serves the catalog document.
-type RemoteCatalog struct {
-	root       string
-	catalogURL *string
+// LocalCatalog is one user-authored catalog file. Document reads that path
+// and does not write it.
+type LocalCatalog struct {
+	path string
 }
 
-func NewRemoteCatalog(root string, catalogURL *string) *RemoteCatalog {
-	return &RemoteCatalog{root: root, catalogURL: catalogURL}
+func NewLocalCatalog(path string) *LocalCatalog {
+	return &LocalCatalog{path: path}
 }
 
-func (rc *RemoteCatalog) cachePath() string { return filepath.Join(rc.root, cacheFileName) }
+func (c *LocalCatalog) Path() string { return c.path }
+
+// Document parses the catalog file. A missing file names the path to write.
+func (c *LocalCatalog) Document() (*SharedCatalogDocument, error) {
+	data, err := os.ReadFile(c.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, Errorf("no shared catalog at %s; write catalog.json there", c.path)
+		}
+		return nil, Errorf("could not read shared catalog %s: %v", c.path, err)
+	}
+	doc, err := parseDocument(string(data))
+	if err != nil {
+		return nil, Errorf("%s: %v", c.path, err)
+	}
+	return doc, nil
+}
 
 func parseDocument(text string) (*SharedCatalogDocument, error) {
 	var doc SharedCatalogDocument
@@ -230,99 +228,4 @@ func parseDocument(text string) (*SharedCatalogDocument, error) {
 		}
 	}
 	return &doc, nil
-}
-
-// mergeMissingRecipes adds every name@version from other that doc doesn't
-// already have.
-func mergeMissingRecipes(doc, other *SharedCatalogDocument) {
-	for name, family := range other.Services {
-		target, ok := doc.Services[name]
-		if !ok {
-			target = SharedServiceFamily{Versions: map[string]SharedRecipe{}}
-			doc.Services[name] = target
-		}
-		for version, recipe := range family.Versions {
-			if _, ok := target.Versions[version]; !ok {
-				target.Versions[version] = recipe
-			}
-		}
-	}
-}
-
-// loadCached is the disk cache, topped up with any recipe the embedded
-// catalog has that the cache lacks. A cache written once (env / `catalog-url`
-// / `file://` use) would otherwise hide every recipe added in a newer `hearth`
-// build forever, because the private-repo fetch always fails. A recipe present
-// in both keeps the cached (actually fetched) version.
-func (rc *RemoteCatalog) loadCached() *SharedCatalogDocument {
-	data, err := os.ReadFile(rc.cachePath())
-	if err != nil {
-		return nil
-	}
-	doc, err := parseDocument(string(data))
-	if err != nil {
-		return nil
-	}
-	if embedded, err := parseDocument(embeddedCatalog); err == nil {
-		mergeMissingRecipes(doc, embedded)
-	}
-	return doc
-}
-
-// Document returns the catalog: fetched (cached on success) or cache/embedded
-// fallback. `file://` URLs exist for tests/local development of the whole
-// attach path without publishing a real registry — the cache write-through
-// still applies.
-func (rc *RemoteCatalog) Document() (*SharedCatalogDocument, error) {
-	url := SharedCatalogURL
-	if rc.catalogURL != nil && *rc.catalogURL != "" {
-		url = *rc.catalogURL
-	}
-	var fetchedErr error
-	var fetched *SharedCatalogDocument
-	if rest, ok := strings.CutPrefix(url, "file://"); ok {
-		var text []byte
-		text, fetchedErr = os.ReadFile(rest)
-		if fetchedErr == nil {
-			fetched, fetchedErr = parseDocument(string(text))
-			if fetchedErr == nil {
-				_ = os.WriteFile(rc.cachePath(), text, 0o644)
-			}
-		}
-	} else {
-		client := &http.Client{Timeout: fetchTimeout}
-		if resp, err := client.Get(url); err == nil {
-			if resp.StatusCode == http.StatusOK {
-				body, err := io.ReadAll(resp.Body)
-				resp.Body.Close()
-				if err == nil {
-					if doc, perr := parseDocument(string(body)); perr == nil {
-						_ = os.WriteFile(rc.cachePath(), body, 0o644)
-						fetched = doc
-					} else {
-						fetchedErr = perr
-					}
-				} else {
-					fetchedErr = err
-				}
-			} else {
-				resp.Body.Close()
-				fetchedErr = fmt.Errorf("status %d", resp.StatusCode)
-			}
-		} else {
-			fetchedErr = err
-		}
-	}
-	if fetched != nil {
-		return fetched, nil
-	}
-	if doc := rc.loadCached(); doc != nil {
-		return doc, nil
-	}
-	// No cached document: a private repo makes the pinned raw URL answer 404
-	// forever, so the binary's own copy of catalog.json is what answers.
-	if doc, err := parseDocument(embeddedCatalog); err == nil {
-		return doc, nil
-	}
-	return nil, Errorf("could not load the shared catalog: %v", fetchedErr)
 }

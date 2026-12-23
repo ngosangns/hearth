@@ -16,7 +16,7 @@ share one instance, different versions run side by side.
 | Topology | One global `smp` daemon; project daemons adopt via `ownership: external` |
 | Connection info | Via skill scripts (`shared-list`/`shared-status`/`shared-connection`) or CLI; not auto-injected into app env |
 | Lifecycle | On-demand start; never auto-stops; `hearth shared remove` is the only GC |
-| Recipe source | `catalog.json` fetched from the pinned GitHub repo URL (HTTPS is the trust boundary) |
+| Recipe source | User-authored `~/.hearth/shared/catalog.json` (no remote fetch) |
 | Provisioning | Per-project logical resources (e.g. `db_<hash>` + user) via recipe `provision` commands |
 | Yaml schema | Top-level `shared:` map; each entry generates an `external` service |
 | Install UX | Blocking attach; progress streams into the project's service log; smp-side `installing` install-state |
@@ -26,7 +26,7 @@ share one instance, different versions run side by side.
 
 ```
 ~/.hearth/shared/
-├── catalog.json                  # cached remote registry
+├── catalog.json                  # user-authored recipe catalog
 ├── registry.json                 # instances: port, dirs, recipe snapshot, attachments, install state
 ├── downloads/                    # tmp download/extract staging (quarantined on failure)
 ├── installs/<name>/<version>/    # extracted artifact, immutable once installed
@@ -45,21 +45,18 @@ Each registry instance becomes one `ServiceDefinition`:
 (template vars `{installDir}`, `{dataDir}`, `{port}`). New registrations enter the running daemon
 through a catalog reload (`ReloadCatalog`) — the old-catalog-stop rule applies unchanged.
 
-## `catalog.json` (remote registry)
+## `catalog.json` (local catalog)
 
-Catalog URL resolution order: `HEARTH_SHARED_CATALOG_URL` → `~/.hearth/shared/catalog-url` → the
-pinned `SHARED_CATALOG_URL` in the binary. The `catalog-url` file exists because a daemon started
-outside a login shell does not inherit `HEARTH_SHARED_CATALOG_URL` — write a `file://` (or
-`https://`) URL there to point every daemon at a local/private catalog, including its sibling
-`script` artifacts (`HEARTH_CATALOG_ORIGIN` then resolves to that catalog's own directory).
+The live catalog is the file `~/.hearth/shared/catalog.json`. `hearth shared list` and `hearth smp`
+read that file and do not fetch or rewrite it. `HEARTH_SHARED_CATALOG`, when set, is a filesystem
+path that replaces it for that process. `http://`, `https://`, and `file://` are rejected, and
+`~/.hearth/shared/catalog-url` is not read. A missing or invalid file fails with the path to write.
+The repo-root `catalog.json` is the example `task catalog:write` regenerates; copy it into
+`~/.hearth/shared/catalog.json` to use the shipped recipes. Nothing in the binary is merged into
+the user's file.
 
-Tarball `sha256` lives in this file, so the file itself is trusted on TLS alone — fetching anywhere
-else is not supported. The same file is also baked into the binary (`//go:embed` in
-`internal/shared/remote.go`; the copy is `go/internal/shared/catalog.json`, and
-`scripts/catalog/write-catalog.py` writes both) as the last-resort fallback after the disk cache.
-This matters because the pinned `raw.githubusercontent.com` URL answers 404 for a private repo,
-which is otherwise an unfetchable catalog on a fresh machine. A stale disk cache is topped up with
-any recipe the embedded catalog has and the cache lacks.
+A relative `script` artifact is a path next to that catalog file. The installer is given
+`file://` plus the absolute catalog path, so `HEARTH_CATALOG_ORIGIN` is that file's directory.
 
 ```json
 {
@@ -113,9 +110,10 @@ An artifact sets **one** of:
 - `url` — a tarball that already exists (`https://…` or `file://` in tests). The daemon downloads it.
 - `script` — a path relative to this catalog file (`scripts/catalog/pack.sh`) plus optional
   `scriptArgs`. The daemon runs `bash <script> <scriptArgs...> <out.tar.gz>`. The script does the
-  packaging; the daemon does not invent an archive layout of its own. A remote catalog resolves the
-  path next to `catalog.json` and downloads that script. The script is given `HEARTH_CATALOG_ORIGIN`
-  so it can pull sibling files from the same place.
+  packaging; the daemon does not invent an archive layout of its own. A relative script is a file
+  next to `catalog.json`. A script that is itself an `http(s)` or `file` URL is downloaded. The
+  script is given `HEARTH_CATALOG_ORIGIN` (the catalog file's directory) so it can pull sibling
+  files from the same place.
 
 `sha256` is the digest of the tarball either source produced — but it is **enforced only for `url`
 artifacts**. A `script` artifact's output is never byte-reproducible (tar mtimes, compile variance),
@@ -151,8 +149,9 @@ or topic in place.
 All shipped artifacts are `script` entries: `scripts/catalog/pack.sh` builds the tarball on demand,
 because the publishers either do not ship a darwin-arm64 archive in the layout the recipe runs or
 (MongoDB) the recipe needs payload files repacked alongside it. Nothing is published as a release
-asset. Run from a remote catalog, `pack.sh` downloads the rest of `scripts/catalog` from
-`$HEARTH_CATALOG_ORIGIN` using the file list in `scripts/catalog/MANIFEST`.
+asset. When `pack.sh` itself was fetched from a URL, it downloads the rest of `scripts/catalog` from
+`$HEARTH_CATALOG_ORIGIN` using the file list in `scripts/catalog/MANIFEST`. A catalog file on disk
+runs the script beside that file, and `pack.sh` builds in place.
 
 Versions and sha256 live in `catalog.json`. The daemon does not verify sha256 for `script`
 artifacts (a rebuild is not byte-reproducible); the recorded hash is what the smoke test checks.
@@ -196,7 +195,7 @@ every user, so a pf rdr anchor maps public `:80`/`:443` onto those loopback pins
 
 ## smp context (`internal/shared`)
 
-`shared.NewContext` opens `~/.hearth/shared`: registry, remote catalog client, per-instance locks,
+`shared.NewContext` opens `~/.hearth/shared`: registry, local catalog, per-instance locks,
 and port-allocation serialization. The smp daemon passes that context into `HearthManagerOptions.Shared`;
 orchestration stays in `internal/manager` (`shared_http.go`).
 
@@ -259,7 +258,7 @@ bearer token. `GET /healthz` and the other project routes are unchanged.
 - `GET  /v1/shared/probe?service=<name@ver>&projectRoot=<path>` — `{ ready, service, projectId }`;
   the lightweight readiness check project daemons poll (instance `ready` **and** this project's
   attachment provisioned). Prefer this over listing every instance on each probe tick.
-- `GET  /v1/shared/catalog` — the cached/fetched remote registry
+- `GET  /v1/shared/catalog` — the user-authored local catalog
 - `POST /v1/shared/attach` `{service, projectRoot?, args?}` — resolve recipe → register →
   install (state `installing` in `registry.json`) → ensure in catalog (catalog reload) →
   `supervisor.start` → wait ready → provision → return rendered `connection`. Serialized per
@@ -282,12 +281,18 @@ recipe's `provision` argv.
   if needed and prints the connection for `~/.hearth/shared`. The bearer `token` is masked unless
   `--reveal`. A client that needs the token for direct HTTP+SSE must pass `--reveal`. `--mask` is
   accepted and changes nothing. `--mask` together with `--reveal` is a usage error (exit 2).
-- `list [--json] [--mask] [--reveal]` — the remote registry (no daemon needed). Secrets in the
+- `list [--json] [--mask] [--reveal]` — the local catalog (no daemon needed). Secrets in the
   recipe document (`env`, `connection.env`, `KEY=value` argv, URL userinfo passwords) are masked
   unless `--reveal`. The Hearth window passes `--reveal` (`load_shared_board`). `--mask` is accepted
   and changes nothing. `--mask` together with `--reveal` is a usage error (exit 2). Text output is
   the service name and versions.
-  `installed [--json] [--mask] [--reveal]` — installed instances. `status [--json] [--mask] [--reveal]` —
+- `catalog path|init|validate|get <name>@<version>|set <name>@<version> <recipe.json>|remove <name>@<version>` —
+  create and edit that file. `init` writes `{ "version": 1, "services": {} }` only when the file is
+  missing (exit 8 if it exists). `get` prints one recipe, masked unless `--reveal`. `set` reads `-`
+  from stdin; replacing an existing version needs `--yes` off a TTY (exit 6). `remove` always needs
+  `--yes` off a TTY, and a missing recipe fails. An instance already in `registry.json` keeps the
+  recipe it was registered with.
+- `installed [--json] [--mask] [--reveal]` — installed instances. `status [--json] [--mask] [--reveal]` —
   instances, ports, install state, attachments. Both lists are sorted by name, then version. Values
   are masked unless `--reveal` (the Hearth window passes `--reveal` when a Copy button needs the
   real string). `--mask` is accepted and changes nothing; the same redact rules still cover
@@ -308,15 +313,16 @@ recipe's `provision` argv.
 ## Skill
 
 Coding agents use the skill scripts (`hearth skill install` writes `SKILL.md` and
-`scripts/shared-list.sh`, `shared-status.sh`, `shared-connection.sh`) or the CLI. The scripts mask
+`scripts/shared-list.sh`, `shared-status.sh`, `shared-connection.sh`, `catalog.sh`) or the CLI.
+`catalog.sh` calls `hearth shared catalog` and does not need a project `hearth.yaml`. The scripts mask
 secret-shaped strings, including `recipe.env` and `connection.env`; `shared-list.sh` and
 `shared-status.sh` stay masked and forward `--reveal` only when the caller passed it.
 Flow: read `shared:` in `hearth.yaml` → attach happens on `start` → read connection info for the service.
 
 ## Edge cases
 
-- Version removed from `catalog.json` upstream: installed instances keep working — the recipe is
-  snapshotted into `registry.json` at registration. Remote only governs *new* installs.
+- Version removed from the local `catalog.json`: installed instances keep working — the recipe is
+  snapshotted into `registry.json` at registration. The catalog file only governs *new* installs.
 - sha256 mismatch / corrupt tarball → quarantine the staging dir, `install` state `failed`, error
   in `daemon.log`. Extract to `downloads/` then atomic rename into `installs/`.
 - `registry.json` corrupt → same quarantine discipline as `state.json`.
@@ -328,6 +334,7 @@ Flow: read `shared:` in `hearth.yaml` → attach happens on `start` → read con
 ## Non-goals (v1)
 
 - No env injection into project services; no auto-GC; no `darwin-x86_64`; no per-registration
-  config overrides beyond what the recipe templates; no signing of `catalog.json` beyond HTTPS.
+  config overrides beyond what the recipe templates; the local `catalog.json` is trusted as the
+  user's own file.
   An instance is stopped without `remove` only by `hearth shared stop`, or by
   `--stop-if-unused` (which `hearth manager stop` passes) when the last project detaches.

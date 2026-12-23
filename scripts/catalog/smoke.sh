@@ -41,11 +41,11 @@ for name, family in doc["services"].items():
         # SharedArtifact::validate rejects an artifact that sets both url and script.
         art.pop("script", None)
         art.pop("scriptArgs", None)
-out = pathlib.Path(os.environ["HOME"]) / "catalog.json"
+out = pathlib.Path(os.environ["HOME"]) / ".hearth" / "shared" / "catalog.json"
+out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(doc))
 print(out)
 PY
-export HEARTH_SHARED_CATALOG_URL="file://${HOME_DIR}/catalog.json"
 
 ids=(
   "redis@${REDIS_VERSION}"

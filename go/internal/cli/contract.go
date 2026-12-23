@@ -27,7 +27,9 @@ const workspacesUsage = "usage: hearth workspaces list [--json]"
 
 const managerUsage = "usage: hearth manager ensure|status|stop|restart|reload [--json] [--mask] [--reveal] [--yes]"
 
-const sharedUsage = "usage: hearth shared ensure|list|installed|status|connection|attach|detach|probe|install|start|stop|remove [--json] [--mask] [--reveal] [--force] [--yes] [--stop-if-unused] [<name>@<version>] [attach-args...]"
+const sharedUsage = "usage: hearth shared ensure|list|catalog|installed|status|connection|attach|detach|probe|install|start|stop|remove [--json] [--mask] [--reveal] [--force] [--yes] [--stop-if-unused] [<name>@<version>] [attach-args...]"
+
+const catalogUsage = "usage: hearth shared catalog path|init|validate [--json]\n       hearth shared catalog get <name>@<version> [--json] [--reveal]\n       hearth shared catalog set <name>@<version> <recipe.json> [--json] [--yes]\n       hearth shared catalog remove <name>@<version> [--json] [--yes]"
 
 // HelpText is the top-level `hearth --help` page. `version`, `schema`, `skill`,
 // `workspaces`, `shared`, and `update` are on it because they run without a project catalog.
@@ -49,7 +51,9 @@ usage: hearth [--root <path>] <command> [options]
   daemon --root <path>                  run the daemon in the foreground (spawned internally)
   smp                                   run the machine-global shared-services daemon
   shared list [--json] [--mask] [--reveal]
-                                        remote recipes (secrets masked unless --reveal; --mask changes nothing)
+                                        local catalog recipes (secrets masked unless --reveal; --mask changes nothing)
+  shared catalog <action> [<id>] [<recipe.json>] [--json] [--reveal] [--yes]
+                                        create and edit the local shared catalog (get masks secrets unless --reveal; replacing or removing a recipe needs --yes)
   shared installed|status [--json] [--mask] [--reveal]
                                         secrets masked unless --reveal (--mask changes nothing)
   shared connection <service|name@version> [--json] [--reveal]
@@ -170,6 +174,9 @@ func usageFor(args []string) string {
 	case "shared":
 		if sharedConnectionHelp(args[1:]) {
 			return connectionUsage
+		}
+		if sharedCatalogHelp(args[1:]) {
+			return catalogUsage
 		}
 		return sharedUsage
 	case "update":

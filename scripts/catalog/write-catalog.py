@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write repo-root catalog.json from dist/catalog/*.sha256 produced by package.sh, and
-scripts/catalog/MANIFEST, the file list pack.sh downloads when it runs from a remote catalog.
+scripts/catalog/MANIFEST, the file list pack.sh downloads when the script itself was fetched from a URL.
 
 The daemon never checks sha256 for `script` artifacts (a rebuild is not byte-reproducible); the
 recorded hash is what smoke.sh verifies when it rewrites each artifact to a file:// `url`.
@@ -174,12 +174,6 @@ document = {
 out = ROOT / "catalog.json"
 out.write_text(json.dumps(document, indent=2) + "\n")
 print(f"wrote {out}")
-
-# The Go binary embeds this document (`//go:embed` cannot reach outside its package), so the
-# same bytes must land in go/internal/shared/catalog.json for the no-network fallback.
-embedded = ROOT / "go" / "internal" / "shared" / "catalog.json"
-embedded.write_text(json.dumps(document, indent=2) + "\n")
-print(f"wrote {embedded}")
 
 CATALOG_DIR = ROOT / "scripts" / "catalog"
 payload = sorted(

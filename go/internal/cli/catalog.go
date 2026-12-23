@@ -1,0 +1,176 @@
+package cli
+
+import (
+	"errors"
+	"io"
+	"os"
+
+	"github.com/ngosangns/hearth/go/internal/omap"
+	"github.com/ngosangns/hearth/go/internal/shared"
+)
+
+func runSharedCatalog(io *Io, flags *Flags, rest []string) (int, error) {
+	if len(rest) == 0 {
+		return 0, usageErr(catalogUsage)
+	}
+	action := rest[0]
+	if flags.Reveal && action != "get" {
+		return 0, usageErr("--reveal is only supported by `shared catalog get`")
+	}
+	if flags.Yes && action != "set" && action != "remove" {
+		return 0, usageErr("--yes is only supported by `shared catalog set` and `shared catalog remove`")
+	}
+	path, err := shared.ResolveCatalogPath(shared.SharedRoot(), os.Getenv("HEARTH_SHARED_CATALOG"))
+	if err != nil {
+		return 0, failErr(ExitUnavailable, err.Error())
+	}
+	switch action {
+	case "path":
+		if len(rest) != 1 {
+			return 0, usageErr(catalogUsage)
+		}
+		writeCatalogStatus(io, flags.JSON, path, "exists", catalogFileExists(path))
+		return 0, nil
+	case "init":
+		if len(rest) != 1 {
+			return 0, usageErr(catalogUsage)
+		}
+		if err := shared.InitCatalogFile(path); err != nil {
+			if errors.Is(err, shared.ErrCatalogExists) {
+				return 0, failErr(ExitConflict, err.Error())
+			}
+			return 0, failErr(ExitFailed, err.Error())
+		}
+		writeCatalogStatus(io, flags.JSON, path, "created", true)
+		return 0, nil
+	case "validate":
+		if len(rest) != 1 {
+			return 0, usageErr(catalogUsage)
+		}
+		if err := shared.ValidateCatalogFile(path); err != nil {
+			return 0, failErr(ExitFailed, err.Error())
+		}
+		writeCatalogStatus(io, flags.JSON, path, "ok", true)
+		return 0, nil
+	case "get":
+		if len(rest) != 2 {
+			return 0, usageErr(catalogUsage)
+		}
+		if _, err := parseSharedID(&rest[1]); err != nil {
+			return 0, err
+		}
+		recipe, err := shared.GetCatalogRecipe(path, rest[1])
+		if err != nil {
+			return 0, failErr(ExitFailed, err.Error())
+		}
+		emitSharedJSON(io, recipe, !flags.Reveal)
+		return 0, nil
+	case "set":
+		if len(rest) != 3 {
+			return 0, usageErr(catalogUsage)
+		}
+		if _, err := parseSharedID(&rest[1]); err != nil {
+			return 0, err
+		}
+		present, err := shared.CatalogHasRecipe(path, rest[1])
+		if err != nil {
+			return 0, failErr(ExitFailed, err.Error())
+		}
+		if present {
+			if err := requireYes(io, flags.Yes, "replacing "+rest[1]+" needs confirmation"); err != nil {
+				return 0, err
+			}
+		}
+		body, err := readRecipeFile(rest[2])
+		if err != nil {
+			return 0, failErr(ExitFailed, err.Error())
+		}
+		replaced, err := shared.UpsertCatalogRecipe(path, rest[1], body, true)
+		if err != nil {
+			return 0, failErr(ExitFailed, err.Error())
+		}
+		if flags.JSON {
+			doc := omap.New()
+			doc.Set("path", path)
+			doc.Set("id", rest[1])
+			doc.Set("replaced", replaced)
+			out(io, compactJSON(doc))
+			return 0, nil
+		}
+		verb := "added"
+		if replaced {
+			verb = "replaced"
+		}
+		out(io, verb+" "+rest[1])
+		return 0, nil
+	case "remove":
+		if len(rest) != 2 {
+			return 0, usageErr(catalogUsage)
+		}
+		if _, err := parseSharedID(&rest[1]); err != nil {
+			return 0, err
+		}
+		if err := requireYes(io, flags.Yes, "removing "+rest[1]+" from the catalog needs confirmation"); err != nil {
+			return 0, err
+		}
+		if err := shared.RemoveCatalogRecipe(path, rest[1]); err != nil {
+			return 0, failErr(ExitFailed, err.Error())
+		}
+		if flags.JSON {
+			writeCatalogStatus(io, true, path, "removed", rest[1])
+		} else {
+			out(io, "removed "+rest[1])
+		}
+		return 0, nil
+	default:
+		return 0, usageErr(catalogUsage)
+	}
+}
+
+func catalogFileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func writeCatalogStatus(io *Io, jsonMode bool, path, field string, value any) {
+	if !jsonMode {
+		if field == "exists" {
+			out(io, path)
+			return
+		}
+		if field == "created" {
+			out(io, "created "+path)
+			return
+		}
+		if field == "ok" {
+			out(io, "ok "+path)
+			return
+		}
+	}
+	doc := omap.New()
+	doc.Set("path", path)
+	switch v := value.(type) {
+	case bool:
+		doc.Set(field, v)
+	case string:
+		doc.Set(field, v)
+	default:
+		doc.Set(field, value)
+	}
+	if jsonMode {
+		out(io, compactJSON(doc))
+		return
+	}
+	out(io, prettyJSON(doc))
+}
+
+func readRecipeFile(path string) ([]byte, error) {
+	if path == "-" {
+		return io.ReadAll(os.Stdin)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
+}

@@ -683,10 +683,11 @@ func TestMutatesAudit(t *testing.T) {
 		"manager reload": true, "daemon": true, "smp": true, "shared ensure": true,
 		"shared attach": true, "shared detach": true, "shared install": true, "shared start": true,
 		"shared stop": true, "shared remove": true, "start": true, "stop": true, "restart": true,
-		"update": true, "skill install": true,
+		"update": true, "skill install": true, "shared catalog": true,
 	}
 	destructive := map[string]bool{
 		"manager stop": true, "shared detach": true, "shared remove": true,
+		"shared catalog": true,
 	}
 	seen := map[string]bool{}
 	for _, command := range schema.Commands() {

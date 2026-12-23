@@ -332,7 +332,10 @@ func TestSharedListMasksSecrets(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	root := t.TempDir()
-	catalogPath := filepath.Join(t.TempDir(), "catalog.json")
+	catalogPath := filepath.Join(home, ".hearth", "shared", "catalog.json")
+	if err := os.MkdirAll(filepath.Dir(catalogPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	const fixture = `{
 	  "version": 1,
 	  "services": {
@@ -360,7 +363,13 @@ func TestSharedListMasksSecrets(t *testing.T) {
 	if err := os.WriteFile(catalogPath, []byte(fixture), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HEARTH_SHARED_CATALOG_URL", "file://"+catalogPath)
+	// A leftover catalog URL must not be fetched or merged into the local file.
+	decoy := filepath.Join(t.TempDir(), "decoy.json")
+	if err := os.WriteFile(decoy, []byte(`{"version":1,"services":{"redis":{"versions":{"1":{"env":{"PASSWORD":"hearth-local-dev"},"run":{"argv":["redis"]}}}}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HEARTH_SHARED_CATALOG", "")
+	t.Setenv("HEARTH_SHARED_CATALOG_URL", "file://"+decoy)
 
 	code, outLines, errLines := runSharedCLI(t, root, "list", "--json")
 	if code != 0 {
@@ -385,8 +394,8 @@ func TestSharedListMasksSecrets(t *testing.T) {
 	if !strings.Contains(revealed, "fake-root-pass-123") || !strings.Contains(revealed, "fake-secret-123") || !strings.Contains(revealed, "fake-access-key-123") {
 		t.Fatal("list --reveal hid a fixture secret")
 	}
-	if strings.Contains(revealed, "hearth-local-dev") {
-		t.Fatal("list --reveal included the embedded catalog")
+	if strings.Contains(revealed, "hearth-local-dev") || strings.Contains(revealed, "redis") {
+		t.Fatal("list --reveal included a recipe from HEARTH_SHARED_CATALOG_URL")
 	}
 
 	for _, args := range [][]string{{"list"}, {"list", "--mask"}, {"list", "--reveal"}} {
@@ -406,6 +415,134 @@ func TestSharedListMasksSecrets(t *testing.T) {
 	if decodeObject(t, outLines[0])["error"].(map[string]any)["code"] != "usage" {
 		t.Fatalf("mask+reveal json = %v", outLines)
 	}
+}
+
+func TestSharedCatalogEditsALocalFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("HEARTH_SHARED_CATALOG", "")
+	root := t.TempDir()
+	path := filepath.Join(home, ".hearth", "shared", "catalog.json")
+
+	code, outLines, errLines := runSharedCLI(t, root, "catalog", "path")
+	if code != 0 || len(outLines) != 1 || outLines[0] != path || len(errLines) != 0 {
+		t.Fatalf("path: %d out=%v err=%v", code, outLines, errLines)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("path created a catalog file")
+	}
+
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "--help")
+	if code != 0 || len(errLines) != 0 || !strings.Contains(strings.Join(outLines, "\n"), "shared catalog set") {
+		t.Fatalf("help: %d out=%v err=%v", code, outLines, errLines)
+	}
+
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "remove", "postgres@16.4", "--yes")
+	if code != ExitFailed || len(outLines) != 0 || len(errLines) != 1 || !strings.Contains(errLines[0], path) {
+		t.Fatalf("remove missing: %d out=%v err=%v", code, outLines, errLines)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("remove created a catalog file")
+	}
+
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "init")
+	if code != 0 || len(outLines) != 1 || outLines[0] != "created "+path {
+		t.Fatalf("init: %d out=%v err=%v", code, outLines, errLines)
+	}
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "init")
+	if code != ExitConflict || len(outLines) != 0 || len(errLines) != 1 || !strings.Contains(errLines[0], "catalog already exists") {
+		t.Fatalf("second init: %d out=%v err=%v", code, outLines, errLines)
+	}
+
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "validate")
+	if code != 0 || len(outLines) != 1 || outLines[0] != "ok "+path {
+		t.Fatalf("validate: %d out=%v err=%v", code, outLines, errLines)
+	}
+
+	recipe := filepath.Join(t.TempDir(), "recipe.json")
+	body := `{
+	  "artifacts": {"darwin-arm64": {"url": "file:///tmp/p.tgz", "sha256": "abc"}},
+	  "run": {"argv": ["postgres"]},
+	  "readiness": {"kind": "tcp"},
+	  "env": {"MINIO_ROOT_PASSWORD": "fake-root-pass-123", "MINIO_ROOT_USER": "hearth"}
+	}`
+	if err := os.WriteFile(recipe, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "set", "postgres@16.4", recipe)
+	if code != 0 || len(outLines) != 1 || outLines[0] != "added postgres@16.4" {
+		t.Fatalf("set: %d out=%v err=%v", code, outLines, errLines)
+	}
+	code, outLines, errLines = runSharedCLI(t, root, "list")
+	if code != 0 || len(outLines) != 1 || outLines[0] != "postgres  16.4" {
+		t.Fatalf("list: %d out=%v err=%v", code, outLines, errLines)
+	}
+
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "get", "postgres@16.4")
+	got := strings.Join(outLines, "\n")
+	if code != 0 || strings.Contains(got, "fake-root-pass-123") || !strings.Contains(got, "••••••") || !strings.Contains(got, "hearth") {
+		t.Fatalf("get masked: %d %q err=%v", code, got, errLines)
+	}
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "get", "postgres@16.4", "--reveal")
+	got = strings.Join(outLines, "\n")
+	if code != 0 || !strings.Contains(got, "fake-root-pass-123") {
+		t.Fatalf("get reveal: %d %q err=%v", code, got, errLines)
+	}
+
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "set", "postgres@16.4", recipe)
+	if code != ExitNeedsConfirm || len(outLines) != 0 || !strings.Contains(strings.Join(errLines, "\n"), "needs confirmation") {
+		t.Fatalf("replace confirm: %d out=%v err=%v", code, outLines, errLines)
+	}
+	if string(mustReadFile(t, path)) != string(before) {
+		t.Fatal("unconfirmed replace rewrote the catalog")
+	}
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "set", "postgres@16.4", recipe, "--yes")
+	if code != 0 || len(outLines) != 1 || outLines[0] != "replaced postgres@16.4" {
+		t.Fatalf("replace: %d out=%v err=%v", code, outLines, errLines)
+	}
+
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "remove", "postgres@16.4")
+	if code != ExitNeedsConfirm || len(outLines) != 0 {
+		t.Fatalf("remove confirm: %d out=%v err=%v", code, outLines, errLines)
+	}
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "remove", "postgres@16.4", "--json")
+	if code != ExitNeedsConfirm || len(errLines) != 0 || len(outLines) != 1 {
+		t.Fatalf("remove json confirm: %d out=%v err=%v", code, outLines, errLines)
+	}
+	errObj := decodeObject(t, outLines[0])["error"].(map[string]any)
+	if errObj["code"] != "needs-confirm" || errObj["hint"] != "pass --yes" {
+		t.Fatalf("remove json = %#v", errObj)
+	}
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "remove", "postgres@16.4", "--yes")
+	if code != 0 || len(outLines) != 1 || outLines[0] != "removed postgres@16.4" {
+		t.Fatalf("remove: %d out=%v err=%v", code, outLines, errLines)
+	}
+	code, outLines, errLines = runSharedCLI(t, root, "list")
+	if code != 0 || len(outLines) != 0 {
+		t.Fatalf("list after remove: %d out=%v err=%v", code, outLines, errLines)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("HEARTH_SHARED_CATALOG", "https://example.invalid/catalog.json")
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "path")
+	if code != ExitUnavailable || len(outLines) != 0 || len(errLines) != 1 || !strings.Contains(errLines[0], "filesystem path") {
+		t.Fatalf("url: %d out=%v err=%v", code, outLines, errLines)
+	}
+}
+
+func mustReadFile(t *testing.T, path string) []byte {
+	t.Helper()
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
 }
 
 func assertListMasked(t *testing.T, body string) {
@@ -715,6 +852,32 @@ func TestSharedListScriptMasksByDefault(t *testing.T) {
 	_, errLines, code = runSkillScript(t, "shared-list.sh", "--mask", "--reveal")
 	if code != 2 || !strings.Contains(errLines, "cannot be used together") {
 		t.Fatalf("both: %d %s", code, errLines)
+	}
+}
+
+func TestCatalogScriptForwardsWithoutRoot(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "hearth")
+	writeExe(t, bin, "#!/bin/bash\necho \"$*\"\n")
+	t.Setenv("HEARTH_BIN", bin)
+
+	out, errLines, code := runSkillScript(t, "catalog.sh", "path")
+	if code != 0 || strings.TrimSpace(out) != "shared catalog path" || strings.Contains(out, "--root") {
+		t.Fatalf("path: %d %q %s", code, out, errLines)
+	}
+
+	out, _, code = runSkillScript(t, "catalog.sh", "set", "postgres@16.4", "recipe.json", "--yes")
+	if code != 0 || strings.TrimSpace(out) != "shared catalog set postgres@16.4 recipe.json --yes" || strings.Contains(out, "--root") {
+		t.Fatalf("set: %d %q", code, out)
+	}
+
+	out, _, code = runSkillScript(t, "catalog.sh", "get", "postgres@16.4", "--reveal")
+	if code != 0 || strings.TrimSpace(out) != "shared catalog get postgres@16.4 --reveal" {
+		t.Fatalf("get: %d %q", code, out)
+	}
+
+	_, errLines, code = runSkillScript(t, "catalog.sh")
+	if code != 2 || !strings.Contains(errLines, "usage:") {
+		t.Fatalf("usage: %d %s", code, errLines)
 	}
 }
 
