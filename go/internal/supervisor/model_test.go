@@ -123,7 +123,9 @@ func (w *world) settle() {
 	quiet, last := 0, w.host.stateWritesCount()
 	for deadline := time.Now().Add(2 * time.Second); quiet < 4 && time.Now().Before(deadline); {
 		time.Sleep(2 * time.Millisecond)
-		if now := w.host.stateWritesCount(); now != last {
+		// A held queue is an operation in flight, such as an automatic restart that has not
+		// written its next state yet.
+		if now := w.host.stateWritesCount(); now != last || w.sup.queues.Len() > 0 {
 			quiet, last = 0, now
 		} else {
 			quiet++
