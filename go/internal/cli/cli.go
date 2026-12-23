@@ -151,6 +151,7 @@ const (
 	FlagMask
 	FlagYes
 	FlagDryRun
+	FlagDaemon
 )
 
 // Flags is the parsed result of ParseCommandFlags.
@@ -168,6 +169,7 @@ type Flags struct {
 	Mask         bool
 	Yes          bool
 	DryRun       bool
+	Daemon       bool
 }
 
 func containsFlag(allowed []Flag, flag Flag) bool {
@@ -221,6 +223,8 @@ func ParseCommandFlags(arguments []string, allowed []Flag) (*Flags, error) {
 			flag, canonical = FlagYes, "yes"
 		case "dry-run":
 			flag, canonical = FlagDryRun, "dry-run"
+		case "daemon":
+			flag, canonical = FlagDaemon, "daemon"
 		default:
 			return nil, usageErr("unknown flag: " + argument)
 		}
@@ -273,6 +277,8 @@ func ParseCommandFlags(arguments []string, allowed []Flag) (*Flags, error) {
 			result.Yes = true
 		case FlagDryRun:
 			result.DryRun = true
+		case FlagDaemon:
+			result.Daemon = true
 		}
 		index++
 	}
@@ -609,7 +615,13 @@ func ParseRoot(argv []string) (string, []string, error) {
 		if len(argv) < 2 {
 			return "", nil, usageErr("--root requires a path")
 		}
-		return argv[1], argv[2:], nil
+		// Absolute, so the daemon a relative `--root .` spawns names its project
+		// in `ps` and its lock instead of a path only its own cwd can resolve.
+		root, err := filepath.Abs(argv[1])
+		if err != nil {
+			return "", nil, failErr(ExitFailed, "cannot resolve --root: "+err.Error())
+		}
+		return root, argv[2:], nil
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -626,6 +638,15 @@ func Main(ctx context.Context, options *Options, root string, argv []string, io 
 		return emitFailure(io, hasFlag(argv, "--json"), err)
 	}
 	return code
+}
+
+// NeedsCatalog reports whether command runs against a project catalog.
+func NeedsCatalog(command string) bool {
+	switch command {
+	case "doctor", "cleanup", "manager", "status", "urls", "events", "start", "stop", "restart", "operation", "logs":
+		return true
+	}
+	return false
 }
 
 func mainInner(ctx context.Context, options *Options, root string, argv []string, io *Io) (int, error) {
@@ -847,12 +868,15 @@ func operationCommand(ctx context.Context, root string, options *Options, rest [
 }
 
 func logsCommand(ctx context.Context, root string, options *Options, rest []string, io *Io) (int, error) {
-	flags, err := ParseCommandFlags(rest, []Flag{FlagTail, FlagFollow, FlagJSON})
+	flags, err := ParseCommandFlags(rest, []Flag{FlagTail, FlagFollow, FlagJSON, FlagDaemon})
 	if err != nil {
 		return 0, err
 	}
+	if flags.Daemon {
+		return daemonLogCommand(root, options, flags, io)
+	}
 	if len(flags.Positionals) != 1 {
-		return 0, usageErr("usage: hearth logs <service> [--tail N] [--follow] [--json]")
+		return 0, usageErr(logsUsage)
 	}
 	name := flags.Positionals[0]
 	found := false
@@ -881,6 +905,62 @@ func logsCommand(ctx context.Context, root string, options *Options, rest []stri
 	}
 	return 0, nil
 }
+
+// daemonLogCommand prints the tail of the daemon's own daemon.log. It reads the
+// file directly, so it works when the daemon is stopped or crashed, which is
+// when the log matters most.
+func daemonLogCommand(root string, options *Options, flags *Flags, io *Io) (int, error) {
+	if len(flags.Positionals) != 0 || flags.Follow {
+		return 0, usageErr(logsUsage)
+	}
+	runtimeDirectory := paths.ResolveRuntimeDirectory(root, shared.DerefString(options.Catalog.RuntimeDirectory))
+	path := filepath.Join(runtimeDirectory, "daemon.log")
+	tail := 200
+	if flags.Tail != nil {
+		tail = int(*flags.Tail)
+	}
+	lines, err := tailFileLines(path, tail)
+	if err != nil {
+		return 0, failErr(ExitFailed, "cannot read "+path+": "+err.Error())
+	}
+	if flags.JSON {
+		items := make([]any, 0, len(lines))
+		for _, l := range lines {
+			items = append(items, l)
+		}
+		entry := omap.New()
+		entry.Set("path", path)
+		entry.Set("lines", items)
+		out(io, printValue(entry, true))
+		return 0, nil
+	}
+	for _, l := range lines {
+		out(io, l)
+	}
+	return 0, nil
+}
+
+// tailFileLines returns the last n lines of path; a missing file is empty.
+func tailFileLines(path string, n int) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	text := strings.TrimRight(string(data), "\n")
+	if text == "" {
+		return nil, nil
+	}
+	lines := strings.Split(text, "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return lines, nil
+}
+
+const logsUsage = "usage: hearth logs <service> [--tail N] [--follow] [--json] | hearth logs --daemon [--tail N] [--json]"
 
 func managerCommand(ctx context.Context, root string, options *Options, rest []string, io *Io) (int, error) {
 	flags, err := ParseCommandFlags(rest, []Flag{FlagJSON, FlagYes, FlagReveal, FlagMask})

@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -10,8 +11,11 @@ import (
 )
 
 func (s *ProcessSupervisor) startLocked(serviceID string, operationID *string, options StartOptions) error {
-	if s.closing() {
+	if s.closing() || s.StopRequested(serviceID) {
 		return nil
+	}
+	if s.isRetired(serviceID) {
+		return Errorf("service %s is being removed from the catalog", serviceID)
 	}
 	if serviceDisabled(s.host.Catalog(), serviceID) {
 		return Errorf("service %s is disabled", serviceID)
@@ -57,7 +61,10 @@ func (s *ProcessSupervisor) startLocked(serviceID string, operationID *string, o
 	} else {
 		generation = 1
 	}
-	token := s.cancel(serviceID)
+	token, proceed := s.claimStartToken(serviceID)
+	if !proceed {
+		return nil
+	}
 	if retained != nil {
 		identity := withManagerInstance(retained, s.host.InstanceID())
 		if owned := s.ownsIdentity(identity); owned == nil || *owned {
@@ -81,7 +88,9 @@ func (s *ProcessSupervisor) startLocked(serviceID string, operationID *string, o
 			s.armAdoptedWatch(serviceID, *identity, profile.Command, generation, token)
 			return s.readiness(serviceID, &profile, generation, identity, token, operationID, true)
 		}
-		token = s.cancel(serviceID)
+		if token, proceed = s.claimStartToken(serviceID); !proceed {
+			return nil
+		}
 	}
 
 	running := state.DesiredRunning
@@ -136,15 +145,20 @@ func (s *ProcessSupervisor) startLocked(serviceID string, operationID *string, o
 	}
 	if !prepFailed && profile.PreparationCommand != nil {
 		prep := profile.PreparationCommand
+		abort := s.registerAbort(serviceID)
 		var ok *bool
 		if prep.SerializationKey != nil {
-			ok = s.serializedPreparation(*prep.SerializationKey, &prep.Command, prep.Cwd)
+			ok = s.serializedPreparation(abort, *prep.SerializationKey, &prep.Command, prep.Cwd)
 		} else if s.options.Probes != nil {
-			ok = s.options.Probes.Command(nil, &prep.Command, prep.Cwd)
+			ok = s.options.Probes.Command(doneCtx{abort.ch}, &prep.Command, prep.Cwd)
 		}
+		s.releaseAbort(serviceID, abort)
 		if ok == nil || !*ok {
 			prepFailed = true
 		}
+	}
+	if prepFailed && (!s.valid(serviceID, generation, token) || s.closing()) {
+		return nil
 	}
 	if prepFailed {
 		s.transitionIfCurrent(serviceID, generation, token, state.ActualFailed, state.ReadinessFailed, Changes{
@@ -293,6 +307,12 @@ func (s *ProcessSupervisor) StopDisabledServices() {
 	}
 }
 
+// batchMatcher answers every disabled service's process query from one table
+// read, including the install-directory marker.
+type batchMatcher interface {
+	matchQueries(queries []serviceProcessQuery) (map[string][]CommandMatch, bool)
+}
+
 type disabledJob struct {
 	id      string
 	queries []serviceProcessQuery
@@ -313,7 +333,7 @@ func (s *ProcessSupervisor) disabledQueries(serviceID string) []serviceProcessQu
 	}
 	lived := processCwd(&profile.Command)
 	marker, _ := installDirMarker(&profile.Command)
-	execFingerprints := execTargetFingerprints(&profile.Command)
+	execFingerprints := s.unsharedFingerprints(serviceID, execTargetFingerprints(&profile.Command))
 	if lived == cwd || pathsEqual(lived, cwd) {
 		for _, fp := range execFingerprints {
 			if !slices.Contains(fingerprints, fp) {
@@ -344,12 +364,14 @@ func (s *ProcessSupervisor) disabledProcessMatches(jobs []disabledJob) (map[stri
 	if len(jobs) == 0 || s.options.Process == nil {
 		return out, true
 	}
-	if adapter, isDefault := s.options.Process.(*DefaultProcessAdapter); isDefault {
+	// An interface, not the concrete type: a project daemon wraps the default
+	// adapter for in-process `shared:` commands.
+	if adapter, batches := s.options.Process.(batchMatcher); batches {
 		queries := make([]serviceProcessQuery, 0, len(jobs))
 		for _, job := range jobs {
 			queries = append(queries, job.queries...)
 		}
-		return matchServiceProcesses(adapter.Root, queries)
+		return adapter.matchQueries(queries)
 	}
 	for _, job := range jobs {
 		var rows []CommandMatch
@@ -404,7 +426,42 @@ func (s *ProcessSupervisor) duplicateFingerprints(serviceID string) []string {
 			fingerprints = append(fingerprints, extra)
 		}
 	}
-	return fingerprints
+	return s.unsharedFingerprints(serviceID, fingerprints)
+}
+
+// unsharedFingerprints drops every command that another enabled service also
+// runs from the same directory. A process matching one of those cannot be told
+// apart from that service's own process, so it is not this service's to signal.
+func (s *ProcessSupervisor) unsharedFingerprints(serviceID string, fingerprints []string) []string {
+	cat := s.host.Catalog()
+	profile, err := profileFor(cat, serviceID)
+	if err != nil {
+		return fingerprints
+	}
+	dirs := []string{profile.Command.Cwd, processCwd(&profile.Command)}
+	shared := map[string]bool{}
+	for _, other := range cat.Services {
+		if other.ID == serviceID || other.Disabled {
+			continue
+		}
+		theirs, err := profileFor(cat, other.ID)
+		if err != nil {
+			continue
+		}
+		sameDir := slices.ContainsFunc(dirs, func(dir string) bool {
+			return pathsEqual(dir, theirs.Command.Cwd) || pathsEqual(dir, processCwd(&theirs.Command))
+		})
+		if !sameDir {
+			continue
+		}
+		for _, fp := range execTargetFingerprints(&theirs.Command) {
+			shared[fp] = true
+		}
+		if st := s.state(other.ID); st != nil && st.Identity != nil {
+			shared[st.Identity.CommandFingerprint] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(fingerprints), func(fp string) bool { return shared[fp] })
 }
 
 func (s *ProcessSupervisor) serviceCwd(serviceID string) string {
@@ -666,12 +723,12 @@ func (s *ProcessSupervisor) stopLocked(serviceID string, operationID *string) er
 	owned := s.owns(st)
 	if owned == nil || !*owned {
 		if owned == nil {
-			return Errorf("%s cannot be stopped: the process's liveness could not be verified", serviceID)
+			return s.stopRefused(serviceID, st, Errorf("%s cannot be stopped: the process's liveness could not be verified", serviceID))
 		}
 		insp := s.options.Process.Inspect(st.Identity)
 		switch insp.Kind {
 		case InspectionUnknown:
-			return Errorf("%s cannot be stopped: the process's liveness could not be verified", serviceID)
+			return s.stopRefused(serviceID, st, Errorf("%s cannot be stopped: the process's liveness could not be verified", serviceID))
 		case InspectionObserved:
 			if insp.Observed != nil && insp.Observed.Alive {
 				if s.identityMatchesState(st) && !st.Identity.IsDocker() {
@@ -715,7 +772,7 @@ func (s *ProcessSupervisor) stopLocked(serviceID string, operationID *string) er
 		return err
 	}
 	if err := s.terminate(st.Identity, &profile.Command); err != nil {
-		return err
+		return s.stopRefused(serviceID, st, err)
 	}
 	if hasActive {
 		s.active.Lock()
@@ -743,7 +800,7 @@ func (s *ProcessSupervisor) stopVerifiedPosix(serviceID string, st *state.Servic
 	s.detachOutput(serviceID)
 	known := s.knownDescendants(serviceID, identity.PidValue())
 	if err := s.terminatePosixTree(identity.PidValue(), identity.StartIdentityValue(), pgid, known); err != nil {
-		return err
+		return s.stopRefused(serviceID, st, err)
 	}
 	if hasActive {
 		s.active.Lock()
@@ -813,6 +870,7 @@ func (s *ProcessSupervisor) spawnAndWait(serviceID string, profile *VerifiedProf
 		}
 	}
 	input := SpawnInput{Command: profile.Command, CommandFingerprint: fingerprint, ServiceID: serviceID}
+	slog.Debug("spawning service", "service", serviceID, "generation", generation, "fingerprint", fingerprint)
 	isContainer := catalog.IsContainerCommand(&profile.Command)
 	var managed *ManagedProcess
 	var spawnErr error
@@ -824,6 +882,7 @@ func (s *ProcessSupervisor) spawnAndWait(serviceID string, profile *VerifiedProf
 		managed, spawnErr = s.options.Process.Spawn(input, onOutput)
 	}
 	if spawnErr != nil {
+		slog.Error("spawn failed", "service", serviceID, "generation", generation, "err", spawnErr)
 		if !s.valid(serviceID, generation, token) || s.closing() {
 			return nil
 		}

@@ -85,7 +85,11 @@ func runSharedCatalog(io *Io, flags *Flags, rest []string) (int, error) {
 		if err != nil {
 			return 0, failErr(ExitFailed, err.Error())
 		}
-		replaced, err := shared.UpsertCatalogRecipe(path, rest[1], body, true)
+		// A recipe that appeared since the check above was not confirmed.
+		replaced, err := shared.UpsertCatalogRecipe(path, rest[1], body, present || flags.Yes)
+		if errors.Is(err, shared.ErrRecipePresent) {
+			return 0, failErrHint(ExitNeedsConfirm, err.Error(), "pass --yes")
+		}
 		if err != nil {
 			return 0, failErr(ExitFailed, err.Error())
 		}
@@ -149,14 +153,7 @@ func writeCatalogStatus(io *Io, jsonMode bool, path, field string, value any) {
 	}
 	doc := omap.New()
 	doc.Set("path", path)
-	switch v := value.(type) {
-	case bool:
-		doc.Set(field, v)
-	case string:
-		doc.Set(field, v)
-	default:
-		doc.Set(field, value)
-	}
+	doc.Set(field, value)
 	if jsonMode {
 		out(io, compactJSON(doc))
 		return
@@ -168,9 +165,5 @@ func readRecipeFile(path string) ([]byte, error) {
 	if path == "-" {
 		return io.ReadAll(os.Stdin)
 	}
-	body, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return body, nil
+	return os.ReadFile(path)
 }

@@ -170,17 +170,11 @@ func TestAnAdoptedExitCommandThatDisappearsIsNotSucceeded(t *testing.T) {
 			Pid: &pid, Pgid: &pgid, StartIdentity: &startIdentity,
 		},
 	})
-	done := make(chan struct{})
-	go func() { h.supervisor.Reconcile(); close(done) }()
-	for range 20 {
-		gosched()
-	}
+	// Reconcile adopts and returns; the watcher records the end of the job.
+	h.supervisor.Reconcile()
 	h.process.killExternally(42, 0)
-	<-done
+	waitUntilActual(t, h.host, "fe", state.ActualFailed)
 	st := h.host.stateOf("fe")
-	if st.ActualState != state.ActualFailed {
-		t.Fatalf("state %s", st.ActualState)
-	}
 	if st.ActualState == state.ActualSucceeded {
 		t.Fatal("an adopted exit command that disappears must not be succeeded")
 	}

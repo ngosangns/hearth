@@ -17,8 +17,28 @@ tasks:
       - go vet ./...
       - test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
 
+  formal:
+    desc: TLA+ models, model-based/property/regression tests with -race, and fuzzing (needs Java 11+)
+    cmds:
+      - formal/check.sh
+
+  bot:
+    desc: Run an in-repo check bot (`task bot -- --role uat`; see bots/README.md)
+    cmds:
+      - node bots/run-bot.mjs {{.CLI_ARGS}}
+
+  uat:
+    desc: Recorded terminal UAT in a throwaway HOME
+    cmds:
+      - node bots/run-bot.mjs --role uat
+
+  gate:
+    desc: Every check bot (Go, formal, UAT, window)
+    cmds:
+      - node bots/run-bot.mjs --role gate
+
   install:
-    desc: Build release hearth, sign the versioned binary, and symlink ~/.local/bin/hearth to it
+    desc: Build release hearth (ad-hoc signed on macOS) and symlink ~/.local/bin/hearth to it
     dir: go
     cmds:
       - |
@@ -26,8 +46,9 @@ tasks:
         version="$(cat ../VERSION)"
         test -n "$version"
         CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$version" -o hearth-build ./cmd/hearth
-      # Sign a new inode, then point the symlink at it. codesign --force on a mapped
-      # binary SIGKILLs that process, and cp onto the symlink would collapse this layout.
+      # Stage a new inode, sign it on macOS (Linux has no codesign), then point the symlink at
+      # it. codesign --force on a mapped binary SIGKILLs that process, and cp onto the symlink
+      # would collapse this layout.
       - |
         set -eu
         version="$(cat ../VERSION)"
@@ -38,7 +59,9 @@ tasks:
         staged="$dest_dir/.hearth-$version.staging.$$"
         mkdir -p "$dest_dir" "$(dirname "$link")"
         cp hearth-build "$staged"
-        codesign --sign - --force "$staged"
+        if [ "$(uname -s)" = Darwin ]; then
+          codesign --sign - --force "$staged"
+        fi
         chmod 755 "$staged"
         mv -f "$staged" "$dest"
         rm -f hearth-build

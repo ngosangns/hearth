@@ -51,9 +51,15 @@ The live catalog is the file `~/.hearth/shared/catalog.json`. `hearth shared lis
 read that file and do not fetch or rewrite it. `HEARTH_SHARED_CATALOG`, when set, is a filesystem
 path that replaces it for that process. `http://`, `https://`, and `file://` are rejected, and
 `~/.hearth/shared/catalog-url` is not read. A missing or invalid file fails with the path to write.
-The repo-root `catalog.json` is the example `task catalog:write` regenerates; copy it into
-`~/.hearth/shared/catalog.json` to use the shipped recipes. Nothing in the binary is merged into
-the user's file.
+The repo-root `catalog.json` is the example `task catalog:write` regenerates. Its recipes run
+`scripts/catalog/pack.sh`, so to use them copy `catalog.json` **and** the `scripts/catalog/`
+directory into `~/.hearth/shared/`, keeping that layout (or set `HEARTH_SHARED_CATALOG` to the
+`catalog.json` of a checkout, in the environment that starts smp). Nothing in the binary is merged
+into the user's file.
+
+`hearth shared catalog set` and `remove` lock `catalog.json.lock`, write a temporary file and
+rename it over the catalog, so a failed edit leaves the old file and two edits do not lose one.
+An editor saving the file by hand does not take that lock. `set` rejects unknown recipe fields.
 
 A relative `script` artifact is a path next to that catalog file. The installer is given
 `file://` plus the absolute catalog path, so `HEARTH_CATALOG_ORIGIN` is that file's directory.

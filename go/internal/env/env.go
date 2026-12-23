@@ -13,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/ngosangns/hearth/go/internal/platform"
 )
 
 const (
@@ -180,7 +182,10 @@ type BaseEnvironmentOptions struct {
 // replaces keys, never removes.
 func ResolveBaseEnvironment(opts BaseEnvironmentOptions) map[string]string {
 	base := map[string]string{}
-	for _, kv := range os.Environ() {
+	// Services outlive whichever session started the daemon; they must not
+	// inherit its markers (platform.IsSessionScopedEnv) either from this
+	// process or through the login shell, which inherits them too.
+	for _, kv := range platform.DetachedEnviron(os.Environ()) {
 		if k, v, ok := strings.Cut(kv, "="); ok {
 			base[k] = v
 		}
@@ -188,7 +193,9 @@ func ResolveBaseEnvironment(opts BaseEnvironmentOptions) map[string]string {
 	if opts.Shell != "-" {
 		shell := opts.Shell
 		for k, v := range ResolveLoginShellEnv(shell, opts.ShellTimeout) {
-			base[k] = v
+			if !platform.IsSessionScopedEnv(k) {
+				base[k] = v
+			}
 		}
 	}
 	if opts.EnvFile != "" {

@@ -25,7 +25,7 @@ import (
 
 const latestReleaseURL = "https://api.github.com/repos/ngosangns/hearth/releases/latest"
 const usage = "usage: hearth update [--check] [--json] [--force]"
-const restartNote = "running daemons keep the previous binary until `hearth --root <project> manager restart` (services stay up) and until `hearth shared` is restarted for smp"
+const restartNote = "running daemons keep the previous binary until `hearth --root <project> manager restart` (services stay up) ; smp keeps it until its process exits (SIGTERM it: instances stay up, and `hearth shared ensure` starts the new one)"
 
 // Options configures Run. The zero value is usable: Version may be empty (then the binary's
 // version is not X.Y.Z and the command fails), and Stdout/Stderr default to os.Stdout/os.Stderr.

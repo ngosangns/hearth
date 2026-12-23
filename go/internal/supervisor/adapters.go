@@ -254,6 +254,47 @@ func systemProcessTree(leaderPID int64, leaderStartIdentity string) ProcessTreeS
 	return PresentSnapshot(tree)
 }
 
+// processTableSample is the one `ps` table every background tree sampler
+// shares. Each tracked service used to read the whole table on its own every
+// treeSampleInterval, so a project with a dozen services forked `ps` ~60 times
+// a second and the daemon alone used ~20% of a core. Samplers only need a
+// recent view (a tree that changed in the last few hundred ms is caught on the
+// next tick), so one read serves every caller for sampleTableMaxAge; callers
+// that arrive while a read is running wait for it instead of starting another.
+// Stop and signal paths keep using systemProcessTree, which always reads fresh.
+var processTableSample struct {
+	mu   sync.Mutex
+	at   time.Time
+	ok   bool
+	rows []PsTreeRow
+}
+
+const sampleTableMaxAge = 400 * time.Millisecond
+
+func sampledProcessTree(leaderPID int64, leaderStartIdentity string) ProcessTreeSnapshot {
+	t := &processTableSample
+	t.mu.Lock()
+	if t.at.IsZero() || time.Since(t.at) >= sampleTableMaxAge {
+		code, stdout := captureCommand([]string{"ps", "-Ao", "pid=,ppid=,pgid=,lstart="})
+		t.ok = code == 0
+		t.rows = nil
+		if t.ok {
+			t.rows = ParsePsTreeRows(stdout)
+		}
+		t.at = time.Now()
+	}
+	ok, rows := t.ok, t.rows
+	t.mu.Unlock()
+	if !ok {
+		return UnknownSnapshot()
+	}
+	tree := BuildProcessTree(rows, leaderPID, leaderStartIdentity)
+	if len(tree) == 0 {
+		return AbsentSnapshot()
+	}
+	return PresentSnapshot(tree)
+}
+
 // systemLiveStartIdentities is pid -> lstart for every live process — see
 // ProcessAdapter.LiveStartIdentities. nil when `ps` could not be read.
 func systemLiveStartIdentities() map[int64]string {
@@ -606,6 +647,14 @@ func stopUnverifiedChild(child *childHandle) {
 	}
 }
 
+// exitedChildRecord names a child that is already reaped. It has no start time,
+// so it never matches a live process. Whatever it left in its own group is
+// stopped here, because no tree was ever sampled for it.
+func exitedChildRecord(pid int64, fingerprint string) *PosixProcessRecord {
+	sendSignalToGroup(pid, SignalKill)
+	return &PosixProcessRecord{Pid: pid, Pgid: pid, CommandFingerprint: fingerprint}
+}
+
 // acceptsSpawnObservation — whether an observation of a just-spawned non-exec
 // process can be trusted as its identity's command fingerprint.
 //
@@ -651,7 +700,7 @@ func sameRecord(a, b *PosixProcessRecord) bool {
 func observedStableExecProcess(child *childHandle, expectedFingerprint string) (*PosixProcessRecord, error) {
 	pid := int64(child.cmd.Process.Pid)
 	var candidate *PosixProcessRecord
-	for i := 0; i < 20; i++ {
+	for i := 0; i < 20 && !child.reaped.Load(); i++ {
 		time.Sleep(25 * time.Millisecond)
 		var rec *PosixProcessRecord
 		if obs, err := observedSystemProcessWithCommand(pid); err == nil && obs != nil && !IsShellWrapperCommand(obs.commandLine) {
@@ -694,7 +743,7 @@ func observedStableShellProcess(child *childHandle) (*PosixProcessRecord, error)
 	pid := int64(child.cmd.Process.Pid)
 	var candidate *PosixProcessRecord
 	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
+	for time.Now().Before(deadline) && !child.reaped.Load() {
 		time.Sleep(25 * time.Millisecond)
 		var rec *PosixProcessRecord
 		if obs, err := observedSystemProcess(pid); err == nil && obs != nil {
@@ -998,14 +1047,8 @@ func (a *DefaultProcessAdapter) Spawn(input SpawnInput, onOutput OnOutput) (*Man
 	switch {
 	case execMode:
 		record, err = observedStableExecProcess(child, input.CommandFingerprint)
-		if err != nil {
-			return nil, err
-		}
 	case input.Command.Command.IsShell():
 		record, err = observedStableShellProcess(child)
-		if err != nil {
-			return nil, err
-		}
 	default:
 		// A freshly spawned child can still be mid-`execve` when `ps` is asked
 		// about it, and macOS then reports a placeholder command line —
@@ -1037,15 +1080,26 @@ func (a *DefaultProcessAdapter) Spawn(input SpawnInput, onOutput OnOutput) (*Man
 			} else {
 				previous = nil
 			}
+			if child.reaped.Load() {
+				break
+			}
 			if attempt < 7 {
 				time.Sleep(25 * time.Millisecond)
 			}
 		}
 		if observed == nil {
 			stopUnverifiedChild(child)
-			return nil, NewError("Unable to establish POSIX process ownership identity after 8 inspections")
+			err = NewError("Unable to establish POSIX process ownership identity after 8 inspections")
 		}
 		record = observed
+	}
+	if err != nil {
+		if !child.reaped.Load() {
+			return nil, err
+		}
+		// The command finished before it could be observed. That is an exit,
+		// with its own status, not a failed spawn.
+		record = exitedChildRecord(pid, input.CommandFingerprint)
 	}
 
 	exited := make(chan int32, 1)
@@ -1132,8 +1186,34 @@ func (a *DefaultProcessAdapter) ProcessTree(leaderPID int64, leaderStartIdentity
 	return systemProcessTree(leaderPID, leaderStartIdentity)
 }
 
+// SampleProcessTree is ProcessTree for the background samplers: it may answer
+// from a table read up to sampleTableMaxAge ago, shared by every service.
+func (a *DefaultProcessAdapter) SampleProcessTree(leaderPID int64, leaderStartIdentity string) ProcessTreeSnapshot {
+	return sampledProcessTree(leaderPID, leaderStartIdentity)
+}
+
 func (a *DefaultProcessAdapter) LiveStartIdentities() map[int64]string {
 	return systemLiveStartIdentities()
+}
+
+func (a *DefaultProcessAdapter) matchQueries(queries []serviceProcessQuery) (map[string][]CommandMatch, bool) {
+	return matchServiceProcesses(a.Root, queries)
+}
+
+// GroupMembers lists the live members of process group pgid from a fresh table.
+// ok is false when the table could not be read.
+func (a *DefaultProcessAdapter) GroupMembers(pgid int64) ([]ProcessTreeEntry, bool) {
+	code, stdout := captureCommand([]string{"ps", "-Ao", "pid=,ppid=,pgid=,lstart="})
+	if code != 0 {
+		return nil, false
+	}
+	var members []ProcessTreeEntry
+	for _, row := range ParsePsTreeRows(stdout) {
+		if row.Pgid == pgid {
+			members = append(members, ProcessTreeEntry{Pid: row.Pid, Pgid: row.Pgid, StartIdentity: row.StartIdentity})
+		}
+	}
+	return members, true
 }
 
 func (a *DefaultProcessAdapter) CommandMatches(fingerprints, executables []string, cwd string) *[]CommandMatch {

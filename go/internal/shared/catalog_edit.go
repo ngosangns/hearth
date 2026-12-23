@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"syscall"
 
+	"github.com/ngosangns/hearth/go/internal/catalog"
 	"github.com/ngosangns/hearth/go/internal/omap"
 )
 
@@ -23,23 +26,68 @@ var ErrRecipePresent = errors.New("recipe already exists")
 // ErrRecipeMissing is returned when the named recipe is not in the catalog.
 var ErrRecipeMissing = errors.New("recipe is not in the catalog")
 
-// InitCatalogFile writes an empty version-1 catalog when path is missing.
-func InitCatalogFile(path string) error {
-	if _, err := os.Stat(path); err == nil {
-		return fmt.Errorf("%w at %s", ErrCatalogExists, path)
+// editCatalog runs edit while holding an exclusive lock next to the catalog, so
+// two edits cannot both read the old file and lose one of the changes. A catalog
+// that is a symlink is edited at its target, and the link stays.
+func editCatalog(path string, edit func(path string) error) error {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
 	} else if !os.IsNotExist(err) {
 		return Errorf("could not read shared catalog %s: %v", path, err)
+	} else if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return Errorf("shared catalog %s is a symlink to a missing file", path)
 	}
-	doc := omap.New()
-	doc.Set("version", int64(1))
-	doc.Set("services", omap.New())
-	return writeCatalogDocument(path, doc)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return Errorf("could not create %s: %v", dir, err)
+	}
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return Errorf("could not lock shared catalog %s: %v", path, err)
+	}
+	defer lock.Close() // closing releases the lock
+	for {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+		if err != syscall.EINTR {
+			break
+		}
+	}
+	if err != nil {
+		return Errorf("could not lock shared catalog %s: %v", path, err)
+	}
+	return edit(path)
 }
 
-// ValidateCatalogFile parses path with the same rules smp uses.
+// InitCatalogFile writes an empty version-1 catalog when path is missing.
+func InitCatalogFile(path string) error {
+	return editCatalog(path, func(path string) error {
+		if _, err := os.Stat(path); err == nil {
+			return fmt.Errorf("%w at %s", ErrCatalogExists, path)
+		} else if !os.IsNotExist(err) {
+			return Errorf("could not read shared catalog %s: %v", path, err)
+		}
+		doc := omap.New()
+		doc.Set("version", int64(1))
+		doc.Set("services", omap.New())
+		return writeCatalogDocument(path, doc)
+	})
+}
+
+// ValidateCatalogFile parses path as smp does, then checks that every recipe
+// has what an install and a start need.
 func ValidateCatalogFile(path string) error {
-	_, err := NewLocalCatalog(path).Document()
-	return err
+	doc, err := NewLocalCatalog(path).Document()
+	if err != nil {
+		return err
+	}
+	for name, family := range doc.Services {
+		for version, recipe := range family.Versions {
+			if err := validateRecipe(name, version, &recipe); err != nil {
+				return Errorf("%s: %v", path, err)
+			}
+		}
+	}
+	return nil
 }
 
 // CatalogHasRecipe reports whether name@version is in a readable catalog.
@@ -89,36 +137,31 @@ func UpsertCatalogRecipe(path, id string, recipeJSON []byte, replace bool) (repl
 	if err != nil {
 		return false, err
 	}
-	doc, err := loadCatalogObject(path, true)
+	err = editCatalog(path, func(path string) error {
+		doc, err := loadCatalogObject(path, true)
+		if err != nil {
+			return err
+		}
+		services, err := objectChild(doc, "services")
+		if err != nil {
+			return err
+		}
+		family, err := objectChild(services, name)
+		if err != nil {
+			return err
+		}
+		versions, err := objectChild(family, "versions")
+		if err != nil {
+			return err
+		}
+		replaced = versions.Contains(version)
+		if replaced && !replace {
+			return fmt.Errorf("%w: %s", ErrRecipePresent, id)
+		}
+		versions.Set(version, recipe)
+		return writeCatalogDocument(path, doc)
+	})
 	if err != nil {
-		return false, err
-	}
-	services, err := objectChild(doc, "services")
-	if err != nil {
-		return false, err
-	}
-	family, err := objectChild(services, name)
-	if err != nil {
-		return false, err
-	}
-	versions, err := objectChild(family, "versions")
-	if err != nil {
-		return false, err
-	}
-	if versions.Contains(version) && !replace {
-		return false, fmt.Errorf("%w: %s", ErrRecipePresent, id)
-	}
-	replaced = versions.Contains(version)
-	encoded, err := json.Marshal(recipe)
-	if err != nil {
-		return false, Errorf("%s: %v", id, err)
-	}
-	parsed, err := omap.ParseJSON(string(encoded))
-	if err != nil {
-		return false, Errorf("%s: %v", id, err)
-	}
-	versions.Set(version, parsed)
-	if err := writeCatalogDocument(path, doc); err != nil {
 		return false, err
 	}
 	return replaced, nil
@@ -131,31 +174,33 @@ func RemoveCatalogRecipe(path, id string) error {
 	if err != nil {
 		return err
 	}
-	doc, err := loadCatalogObject(path, false)
-	if err != nil {
-		return err
-	}
-	services, err := objectChild(doc, "services")
-	if err != nil {
-		return err
-	}
-	familyRaw, ok := services.Get(name)
-	if !ok {
-		return fmt.Errorf("%w: %s", ErrRecipeMissing, id)
-	}
-	family := omap.AsObject(familyRaw)
-	if family == nil {
-		return Errorf("%s: %s must be an object", path, name)
-	}
-	versionsRaw, ok := family.Get("versions")
-	versions := omap.AsObject(versionsRaw)
-	if !ok || versions == nil || !versions.Delete(version) {
-		return fmt.Errorf("%w: %s", ErrRecipeMissing, id)
-	}
-	if versions.Len() == 0 {
-		services.Delete(name)
-	}
-	return writeCatalogDocument(path, doc)
+	return editCatalog(path, func(path string) error {
+		doc, err := loadCatalogObject(path, false)
+		if err != nil {
+			return err
+		}
+		services, err := objectChild(doc, "services")
+		if err != nil {
+			return err
+		}
+		familyRaw, ok := services.Get(name)
+		if !ok {
+			return fmt.Errorf("%w: %s", ErrRecipeMissing, id)
+		}
+		family := omap.AsObject(familyRaw)
+		if family == nil {
+			return Errorf("%s: %s must be an object", path, name)
+		}
+		versionsRaw, ok := family.Get("versions")
+		versions := omap.AsObject(versionsRaw)
+		if !ok || versions == nil || !versions.Delete(version) {
+			return fmt.Errorf("%w: %s", ErrRecipeMissing, id)
+		}
+		if versions.Len() == 0 {
+			services.Delete(name)
+		}
+		return writeCatalogDocument(path, doc)
+	})
 }
 
 // SplitInstanceID splits `name@version`. A version may contain `.`; neither
@@ -178,35 +223,92 @@ func statErr(path string) error {
 	return err
 }
 
-func parseRecipeJSON(name, version string, recipeJSON []byte) (*SharedRecipe, error) {
+// catalogSegment is a service name or version. Both become directory names under
+// installs/, so no separators and no "." or "..".
+var catalogSegment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+
+// parseRecipeJSON checks one recipe the user handed to `set` and returns it in
+// its own key order, as it will be stored.
+func parseRecipeJSON(name, version string, recipeJSON []byte) (*omap.OMap, error) {
+	id := name + "@" + version
+	if !catalogSegment.MatchString(name) || !catalogSegment.MatchString(version) {
+		return nil, Errorf("%s: name and version may use letters, digits, '.', '_', '+', '-' and must start with a letter or digit", id)
+	}
+	// A misspelled field would otherwise be stored and silently ignored.
 	var recipe SharedRecipe
-	if err := json.Unmarshal(recipeJSON, &recipe); err != nil {
-		return nil, Errorf("%s@%s: recipe is not valid JSON: %v", name, version, err)
+	strict := json.NewDecoder(bytes.NewReader(recipeJSON))
+	strict.DisallowUnknownFields()
+	if err := strict.Decode(&recipe); err != nil {
+		return nil, Errorf("%s: recipe is not valid: %v", id, err)
 	}
-	if len(recipe.Artifacts) == 0 {
-		return nil, Errorf("%s@%s: recipe needs an artifact", name, version)
+	if !json.Valid(recipeJSON) {
+		return nil, Errorf("%s: recipe is not valid JSON: text follows the recipe object", id)
 	}
-	if (!recipe.Run.IsArgv() && !recipe.Run.IsShell()) || (recipe.Run.IsArgv() && len(recipe.Run.Argv) == 0) {
-		return nil, Errorf("%s@%s: recipe needs a run command", name, version)
+	if err := validateRecipe(name, version, &recipe); err != nil {
+		return nil, err
 	}
-	if !recipe.Readiness.PrimaryTcp && recipe.Readiness.Spec.Kind == "" {
-		return nil, Errorf("%s@%s: recipe needs readiness", name, version)
-	}
-	// parseDocument checks artifact exclusivity and the port rules.
-	probe := SharedCatalogDocument{
-		Version: 1,
-		Services: map[string]SharedServiceFamily{
-			name: {Versions: map[string]SharedRecipe{version: recipe}},
-		},
-	}
-	blob, err := json.Marshal(probe)
+	parsed, err := omap.ParseJSON(string(recipeJSON))
 	if err != nil {
-		return nil, Errorf("%s@%s: %v", name, version, err)
+		return nil, Errorf("%s: %v", id, err)
 	}
-	if _, err := parseDocument(string(blob)); err != nil {
-		return nil, Errorf("%s@%s: %v", name, version, err)
+	object := omap.AsObject(parsed)
+	if object == nil {
+		return nil, Errorf("%s: recipe must be a JSON object", id)
 	}
-	return &recipe, nil
+	return object, nil
+}
+
+func validateRecipe(name, version string, recipe *SharedRecipe) error {
+	id := name + "@" + version
+	artifact, ok := recipe.Artifacts[SharedArtifactPlatform]
+	if !ok {
+		return Errorf("%s: recipe needs an artifact for %s", id, SharedArtifactPlatform)
+	}
+	if err := artifact.Validate(id); err != nil {
+		return err
+	}
+	if artifact.URL != "" && artifact.Sha256 == "" {
+		return Errorf("%s: a url artifact needs a sha256", id)
+	}
+	if !runnable(&recipe.Run) {
+		return Errorf("%s: recipe needs a run command", id)
+	}
+	for _, port := range recipe.Ports {
+		if port == 0 {
+			return Errorf("%s: port 0 cannot be pinned", id)
+		}
+	}
+	if recipe.AdditionalPorts >= MaxSharedPorts {
+		return Errorf("%s: additionalPorts is at most %d", id, MaxSharedPorts-1)
+	}
+	if recipe.Readiness.PrimaryTcp {
+		return nil
+	}
+	spec := recipe.Readiness.Spec
+	switch spec.Kind {
+	case "tcp", "process":
+	case "http":
+		if spec.URL == "" {
+			return Errorf("%s: http readiness needs a url or a path", id)
+		}
+	case "command":
+		if !runnable(spec.Command) {
+			return Errorf("%s: command readiness needs a command", id)
+		}
+	case "log":
+		if _, err := regexp.Compile(spec.Pattern); err != nil || spec.Pattern == "" {
+			return Errorf("%s: log readiness needs a valid pattern", id)
+		}
+	case "":
+		return Errorf("%s: recipe needs readiness", id)
+	default:
+		return Errorf("%s: readiness kind %q is not one of tcp, http, command, log, process", id, spec.Kind)
+	}
+	return nil
+}
+
+func runnable(command *catalog.CommandSpec) bool {
+	return command != nil && (command.IsShell() || (len(command.Argv) > 0 && command.Argv[0] != ""))
 }
 
 func loadCatalogObject(path string, create bool) (*omap.OMap, error) {
@@ -222,6 +324,11 @@ func loadCatalogObject(path string, create bool) (*omap.OMap, error) {
 			return nil, Errorf("no shared catalog at %s; write catalog.json there", path)
 		}
 		return nil, Errorf("could not read shared catalog %s: %v", path, err)
+	}
+	// The ordered parser reads one value and stops; rewriting a file with more
+	// after it would drop that text.
+	if !json.Valid(data) {
+		return nil, Errorf("%s: shared catalog is not valid JSON; left unchanged", path)
 	}
 	parsed, err := omap.ParseJSON(string(data))
 	if err != nil {
@@ -256,30 +363,39 @@ func writeCatalogDocument(path string, doc *omap.OMap) error {
 	if _, err := parseDocument(text); err != nil {
 		return Errorf("%s: %v", path, err)
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return Errorf("could not create %s: %v", dir, err)
-	}
-	file, err := os.CreateTemp(dir, ".catalog-*.tmp")
-	if err != nil {
-		return Errorf("could not write shared catalog %s: %v", path, err)
-	}
-	tmp := file.Name()
-	defer os.Remove(tmp)
-	if _, err := file.WriteString(text); err != nil {
-		file.Close()
-		return Errorf("could not write shared catalog %s: %v", path, err)
-	}
-	if err := file.Close(); err != nil {
-		return Errorf("could not write shared catalog %s: %v", path, err)
-	}
-	if err := os.Chmod(tmp, 0o644); err != nil {
-		return Errorf("could not write shared catalog %s: %v", path, err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := replaceFile(path, []byte(text)); err != nil {
 		return Errorf("could not write shared catalog %s: %v", path, err)
 	}
 	return nil
+}
+
+// replaceFile swaps in new content with a rename, after it is on disk. Any
+// failure leaves the old file. The old file's mode is kept; a new file is
+// private, since a recipe may carry passwords.
+func replaceFile(path string, content []byte) error {
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".catalog-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if _, err := file.Write(content); err != nil {
+		return err
+	}
+	if err := file.Chmod(mode); err != nil {
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
 
 func formatCatalogJSON(v any) string {

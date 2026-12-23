@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Changed, needs action on a new machine:** the shared-service catalogue is now your own file, `~/.hearth/shared/catalog.json`. Nothing is fetched from GitHub and nothing is built into the binary. `HEARTH_SHARED_CATALOG_URL` and `catalog-url` are no longer read; `HEARTH_SHARED_CATALOG` takes a file path. A file the old version cached there is used as it is, but its recipes need `scripts/catalog/` beside it to install anything not yet installed (`docs/shared-services.md`).
+- `hearth shared catalog path|init|validate|get|set|remove` creates and edits that file.
+- The window's Shared pane lists instances and recipes in the sidebar and shows the selected one. Services keep their catalog order instead of being re-sorted by state.
+- Fixed: stop could not interrupt a `readiness: exit` job or a preparation command, and a running adopted job blocked reconcile.
+- Fixed: a failed stop left the row `stopping`; a stop or restart could signal a sibling service, a disabled service's enabled twin, an unrelated process in a shared process group, or another HOME's `smp`; a child forked during a stop could survive it.
+- Fixed: a retried `requestId` could run twice, operations on one service could run out of order, a reload could leave a removed service running, a daemon crash could leave a row in flight or a runtime directory unclaimable, and an unreadable `state.json` could be overwritten.
+- Fixed: a command that finished within about a second (a quick `readiness: exit` job) was reported as a failed start, for shell commands after 15 s.
+- Fixed: an unknown command without a `hearth.yaml` exits 2, not 1; `events` and `logs --follow` exit when nothing reads their pipe; the `hearth update` note says how to restart `smp`.
+- Fixed: the window showed no services for a workspace whose daemon was stopped, and left `hearth events` processes behind when it quit.
+- Fixed: `manager ensure` (and `start`) could report that the daemon "exited before it started listening" while it was still publishing its connection.
+- `task gate` / `task uat` run in-repo check bots with recorded terminal and window UAT (`bots/README.md`); CI runs the terminal UAT.
+- `task formal` runs TLA+ models, model-based, property and regression tests under `-race`, and fuzz targets (`formal/README.md`); CI runs it.
+- `task install` works on Linux: it runs `codesign` only on macOS.
+- Diagnostic logging. Global flags `--debug`, `--trace`, `--verbose`, `--log-level <level>`, `--log-file <path>` (anywhere on the command line) and the variables `HEARTH_LOG`, `HEARTH_DEBUG`, `HEARTH_LOG_FILE` write to stderr and an optional rotating file, never stdout, so `--json` output is unchanged; a CLI process stays silent by default. The daemon logs at `info` (or the inherited level) to `daemon.log`, now with service state changes, spawn failures, and background errors. `hearth logs --daemon [--tail N] [--json]` reads that file without a running daemon. Messages mask Authorization values, bearer tokens, URL passwords, and secret-keyed `KEY=value` pairs.
+
 ## 0.27.8
 
 - `readinessTimeoutMs` (service-level) and `build.timeoutMs` are gone from `hearth.yaml` and the catalog wire. Readiness has no deadline: a long-lived service is never failed for being unready, a `command` probe is bounded internally at 10s, a one-shot task such as `hearth shared attach` is awaited until it exits, and a build is aborted only by a stop or cancellation. A config that still sets either key now fails the load as an unknown key; remove the line.

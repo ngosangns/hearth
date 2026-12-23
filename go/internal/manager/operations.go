@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/ngosangns/hearth/go/internal/iso8601"
 	"github.com/ngosangns/hearth/go/internal/state"
-	"github.com/ngosangns/hearth/go/internal/syncx"
 )
 
 // Settled operations stay readable (GET /v1/operations/:id) and idempotent
@@ -40,6 +39,17 @@ func (RequestIDConflict) Error() string { return "requestId is already used by a
 type OperationHandle struct {
 	mu sync.Mutex
 	Op state.Operation
+	// turns holds this operation's place in each target's line.
+	turns map[string]func()
+}
+
+// ReleaseTarget lets the next operation on target run while the rest of this
+// one is still going: a bulk start is done with a service once its own start
+// has returned.
+func (h *OperationHandle) ReleaseTarget(target string) {
+	if release := h.turns[target]; release != nil {
+		release()
+	}
 }
 
 func (h *OperationHandle) Snapshot() state.Operation {
@@ -54,13 +64,17 @@ type OperationExecute func(*OperationHandle) *state.OperationError
 type OperationRejected func(*OperationHandle)
 
 type OperationScheduler struct {
-	events        *ManagerEventStore
-	closing       atomic.Bool
-	mu            sync.Mutex // guards operations/requestIDs/activeTargets/done/settled
-	operations    map[string]*OperationHandle
-	requestIDs    map[string]*OperationHandle
-	activeTargets map[string]string
-	queues        *syncx.KeyedLock[string]
+	events     *ManagerEventStore
+	closing    atomic.Bool
+	mu         sync.Mutex // guards operations/requestIDs/tails/unfinished/done/settled
+	operations map[string]*OperationHandle
+	requestIDs map[string]*OperationHandle
+	// tails[target] closes when the last operation accepted for that target is
+	// done with it. Each new operation waits for the tail it found, so a target
+	// runs its operations in the order they were accepted. A mutex would not:
+	// `stop` could run before the `start` accepted just ahead of it.
+	tails      map[string]chan struct{}
+	unfinished map[string][]string // operation id -> targets
 	// done[id] closes when the operation's worker finishes — waiters key off
 	// this rather than racing to (re-)acquire the target's KeyedLock: spawning
 	// the worker only schedules it, and a naive wait could return before the
@@ -76,12 +90,12 @@ type settledEntry struct {
 
 func NewOperationScheduler(events *ManagerEventStore) *OperationScheduler {
 	return &OperationScheduler{
-		events:        events,
-		operations:    map[string]*OperationHandle{},
-		requestIDs:    map[string]*OperationHandle{},
-		activeTargets: map[string]string{},
-		queues:        syncx.NewKeyedLock[string](),
-		done:          map[string]chan struct{}{},
+		events:     events,
+		operations: map[string]*OperationHandle{},
+		requestIDs: map[string]*OperationHandle{},
+		tails:      map[string]chan struct{}{},
+		unfinished: map[string][]string{},
+		done:       map[string]chan struct{}{},
 	}
 }
 
@@ -176,14 +190,13 @@ func (s *OperationScheduler) CloseMutations() { s.closing.Store(true) }
 // in-flight work settle before stopping services.
 func (s *OperationScheduler) DrainServices() {
 	s.mu.Lock()
-	seen := map[string]bool{}
 	var chans []chan struct{}
-	for target, id := range s.activeTargets {
-		if target != state.ManagerTargetServiceID && !seen[id] {
-			seen[id] = true
-			if ch, ok := s.done[id]; ok {
-				chans = append(chans, ch)
-			}
+	for id, targets := range s.unfinished {
+		if len(targets) == 1 && targets[0] == state.ManagerTargetServiceID {
+			continue
+		}
+		if ch, ok := s.done[id]; ok {
+			chans = append(chans, ch)
 		}
 	}
 	s.mu.Unlock()
@@ -205,8 +218,12 @@ func (s *OperationScheduler) Wait(op *state.Operation) {
 // conflict when the id maps to a different operation.
 func (s *OperationScheduler) ResolveRequest(input *OperationInput) (*state.Operation, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.resolveLocked(input)
+}
+
+func (s *OperationScheduler) resolveLocked(input *OperationInput) (*state.Operation, error) {
 	handle, ok := s.requestIDs[input.RequestID]
-	s.mu.Unlock()
 	if !ok {
 		return nil, nil
 	}
@@ -259,11 +276,6 @@ func (s *OperationScheduler) ScheduleWhenReleased(input OperationInput, execute 
 }
 
 func (s *OperationScheduler) scheduleInner(input OperationInput, execute OperationExecute, rejected OperationRejected, deferRelease bool) (*state.Operation, chan struct{}, error) {
-	if existing, err := s.ResolveRequest(&input); err != nil {
-		return nil, nil, err
-	} else if existing != nil {
-		return existing, nil, nil
-	}
 	createdAt := opNow()
 	operation := state.Operation{
 		ID:               uuid.NewString(),
@@ -280,12 +292,41 @@ func (s *OperationScheduler) scheduleInner(input OperationInput, execute Operati
 			Message: "Operation accepted",
 		}},
 	}
-	handle := &OperationHandle{Op: operation}
+	handle := &OperationHandle{Op: operation, turns: map[string]func(){}}
 	doneCh := make(chan struct{})
+	targets := targetsFor(operation.ServiceID, operation.TargetServiceIDs)
+	var ahead []chan struct{}
+
+	// The requestId check, the insert, and taking a place in every target's
+	// line are one step: two retries of one request cannot both be new, and
+	// operations sharing targets cannot wait on each other in a cycle.
 	s.mu.Lock()
+	if existing, err := s.resolveLocked(&input); err != nil || existing != nil {
+		s.mu.Unlock()
+		return existing, nil, err
+	}
 	s.operations[operation.ID] = handle
 	s.requestIDs[input.RequestID] = handle
 	s.done[operation.ID] = doneCh
+	s.unfinished[operation.ID] = targets
+	for _, target := range targets {
+		if tail, ok := s.tails[target]; ok {
+			ahead = append(ahead, tail)
+		}
+		turn := make(chan struct{})
+		s.tails[target] = turn
+		var once sync.Once
+		handle.turns[target] = func() {
+			once.Do(func() {
+				close(turn)
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if s.tails[target] == turn {
+					delete(s.tails, target)
+				}
+			})
+		}
+	}
 	s.mu.Unlock()
 
 	eventData := map[string]any{
@@ -297,13 +338,6 @@ func (s *OperationScheduler) scheduleInner(input OperationInput, execute Operati
 		eventData["serviceId"] = *operation.ServiceID
 	}
 	s.events.Publish("operation.accepted", eventData)
-
-	targets := targetsFor(operation.ServiceID, operation.TargetServiceIDs)
-	s.mu.Lock()
-	for _, target := range targets {
-		s.activeTargets[target] = operation.ID
-	}
-	s.mu.Unlock()
 
 	// A buffered channel so the releaser's send never blocks: send = released,
 	// close-without-send = abandoned (Rust's oneshot: send → released, drop →
@@ -318,40 +352,32 @@ func (s *OperationScheduler) scheduleInner(input OperationInput, execute Operati
 	go func() {
 		defer close(doneCh)
 		defer scheduler.settle(operationID)
-		// Only clear slots that are still OURS. A later operation on a shared
-		// target overwrites that entry, and removing it unconditionally made
-		// drain see an empty map and return while the newer operation was
-		// still running — so shutdown raced a start in flight.
 		defer func() {
-			scheduler.mu.Lock()
-			for _, target := range targets {
-				if scheduler.activeTargets[target] == operationID {
-					delete(scheduler.activeTargets, target)
-				}
+			for _, turn := range handle.turns {
+				turn()
 			}
+			scheduler.mu.Lock()
+			delete(scheduler.unfinished, operationID)
 			scheduler.mu.Unlock()
 		}()
 
+		abandoned := false
 		if release != nil {
-			if _, ok := <-release; !ok {
-				if rejected != nil {
-					rejected(handle)
-				}
-				scheduler.transition(handle, state.OpStatusFailed, "Operation abandoned before it started")
-				return
-			}
+			_, released := <-release
+			abandoned = !released
 		}
-		// Acquire every target lock in sorted order so overlapping
-		// multi-service ops cannot deadlock. Disjoint sets run in parallel.
-		var unlocks []func()
-		for _, target := range targets {
-			unlocks = append(unlocks, scheduler.queues.Lock(target))
+		// Even an abandoned operation waits its turn: finishing early would let
+		// the operation behind it overlap the one in front.
+		for _, turn := range ahead {
+			<-turn
 		}
-		defer func() {
-			for _, u := range unlocks {
-				u()
+		if abandoned {
+			if rejected != nil {
+				rejected(handle)
 			}
-		}()
+			scheduler.transition(handle, state.OpStatusFailed, "Operation abandoned before it started")
+			return
+		}
 		isClosing := scheduler.closing.Load()
 		if isClosing && (kind == state.OperationKindService || kind == state.OperationKindBulkStart) {
 			if rejected != nil {

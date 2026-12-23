@@ -208,3 +208,20 @@ func TestValuesTruncatesDeepTrees(t *testing.T) {
 		t.Fatalf("deep secret leaked: %s", encoded)
 	}
 }
+
+func TestTextMasksSecretsInFreeText(t *testing.T) {
+	cases := map[string]string{
+		"Authorization: Bearer abcdef123456": "Authorization: " + Mask,
+		"sent bearer abcdef123456 ok":        "sent bearer " + Mask + " ok",
+		"dial postgres://u:pw@h:5432/db":     "dial postgres://u:" + Mask + "@h:5432/db",
+		"env DB_PASSWORD=pw and PORT=80":     "env DB_PASSWORD=" + Mask + " and PORT=80",
+		`{"api-key": "k1", "name": "n"}`:     `{"api-key": "` + Mask + `", "name": "n"}`,
+		"plain message with nothing":         "plain message with nothing",
+		"started service api on port 4000":   "started service api on port 4000",
+	}
+	for in, want := range cases {
+		if got := Text(in); got != want {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

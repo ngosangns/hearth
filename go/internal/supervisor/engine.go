@@ -160,6 +160,9 @@ type ProcessSupervisor struct {
 	restartsMu         sync.Mutex
 	restarts           map[string]uint32
 	composeStart       sync.Mutex
+	// guarded by tokensMu
+	pendingStops map[string]int
+	retired      map[string]int
 }
 
 // NewProcessSupervisor wires a supervisor. Nil clock and IsClosing get defaults.
@@ -185,6 +188,8 @@ func NewProcessSupervisor(host Host, options SupervisorOptions) *ProcessSupervis
 		matchers:           map[string]*logMatcher{},
 		noLogMatcher:       map[string]bool{},
 		restarts:           map[string]uint32{},
+		pendingStops:       map[string]int{},
+		retired:            map[string]int{},
 	}
 }
 
@@ -426,7 +431,18 @@ func (s *ProcessSupervisor) Reconcile() {
 	}
 }
 
+// reconcileLive runs under the service's queue, but snap was read before the
+// queue was taken: Reconcile walks every service in turn, and a start or
+// restart can run for this one in between. Acting on that older row recorded
+// the previous process as gone over the new one, writing the old generation
+// back (`failed`, then `orphaned` beside an identity of the next generation —
+// a row no stop or start could leave). Only the row as it is now is reconciled.
 func (s *ProcessSupervisor) reconcileLive(snap state.ServiceLifecycleState) {
+	current := s.state(snap.ServiceID)
+	if !sameReconcileRow(current, &snap) {
+		return
+	}
+	snap = *current
 	id := snap.ServiceID
 	identity := snap.Identity
 	switch insp := s.options.Process.Inspect(identity); insp.Kind {
@@ -453,6 +469,11 @@ func (s *ProcessSupervisor) reconcileLive(snap state.ServiceLifecycleState) {
 		return
 	}
 	updated := withManagerInstance(identity, s.host.InstanceID())
+	if insp := s.options.Process.Inspect(identity); insp.Observed != nil && insp.Observed.Record.Posix != nil {
+		// A wrapper that exec'd the real server: keep the live command so
+		// duplicate reaping and later checks name the process that runs now.
+		updated.CommandFingerprint = insp.Observed.Record.CommandFingerprint()
+	}
 	profile, profileErr := profileFor(s.host.Catalog(), id)
 	exitJob := profileErr == nil && profile.Readiness.IsExit()
 	actual := state.ActualRunningUnready
@@ -473,7 +494,24 @@ func (s *ProcessSupervisor) reconcileLive(snap state.ServiceLifecycleState) {
 	}
 	token := s.currentToken(id)
 	s.armAdoptedWatch(id, *updated, profile.Command, snap.Generation, token)
+	if exitJob {
+		// The watcher records the end of the job. Waiting for it here would
+		// hold up every later service, and the external-service poll behind
+		// this pass, for as long as the job runs.
+		return
+	}
 	_ = s.readiness(id, &profile, snap.Generation, updated, token, nil, true)
+}
+
+func sameReconcileRow(current, snap *state.ServiceLifecycleState) bool {
+	if current == nil || current.Identity == nil || snap.Identity == nil {
+		return false
+	}
+	return current.Generation == snap.Generation &&
+		current.ActualState == snap.ActualState &&
+		current.Identity.Generation == snap.Identity.Generation &&
+		current.Identity.PidValue() == snap.Identity.PidValue() &&
+		current.Identity.StartIdentityValue() == snap.Identity.StartIdentityValue()
 }
 
 func (s *ProcessSupervisor) markGone(id string, snap state.ServiceLifecycleState) {

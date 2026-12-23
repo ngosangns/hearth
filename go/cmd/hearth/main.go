@@ -8,8 +8,11 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/ngosangns/hearth/go/internal/catalog"
 	"github.com/ngosangns/hearth/go/internal/cli"
@@ -17,6 +20,7 @@ import (
 	"github.com/ngosangns/hearth/go/internal/configfile"
 	"github.com/ngosangns/hearth/go/internal/daemon"
 	"github.com/ngosangns/hearth/go/internal/env"
+	"github.com/ngosangns/hearth/go/internal/hlog"
 	"github.com/ngosangns/hearth/go/internal/manager"
 	"github.com/ngosangns/hearth/go/internal/paths"
 	"github.com/ngosangns/hearth/go/internal/platform"
@@ -152,7 +156,10 @@ func runSmpSubcommand(rest []string) int {
 func spawnDetached(args []string, cwd string) {
 	exe := platform.Executable()
 	hop := append([]string{"_spawn1"}, args...)
-	_ = platform.SpawnDetached(exe, hop, cwd)
+	slog.Debug("spawning detached process", "exe", exe, "args", strings.Join(args, " "), "cwd", cwd)
+	if err := platform.SpawnDetached(exe, hop, cwd); err != nil {
+		slog.Error("detached spawn failed", "exe", exe, "args", strings.Join(args, " "), "err", err)
+	}
 }
 
 // `_spawn1`: start `_spawn2` with the real daemon argv and exit at once.
@@ -292,10 +299,18 @@ func runCLI(root string, rest []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return updater.ExitCode(err)
 	}
+	// An unknown command is a usage error wherever it is typed, so it is
+	// reported before the missing catalog would be.
+	if !cli.NeedsCatalog(rest[0]) {
+		return cli.Main(context.Background(), &cli.Options{}, root, rest, commandIO())
+	}
+	loadStart := time.Now()
 	loaded, err := configfile.LoadCatalog(root)
 	if err != nil {
+		slog.Error("catalog load failed", "root", root, "err", err, "elapsed", time.Since(loadStart))
 		return catalogFailed(root, rest, err)
 	}
+	slog.Debug("catalog loaded", "root", root, "services", len(loaded.Catalog.Services), "elapsed", time.Since(loadStart))
 	options := &cli.Options{
 		Catalog:     *loaded.Catalog,
 		SpawnDaemon: spawnProjectDaemon,
@@ -303,7 +318,32 @@ func runCLI(root string, rest []string) int {
 	// commandIO wires the port-conflict prompt and the exit-6 gates from the
 	// same terminal check. A non-terminal stdin leaves Confirm nil, so a plain
 	// start still goes through and nothing is killed without --yes.
+	if follows(rest) {
+		exitWhenNobodyReads()
+	}
 	return cli.Main(context.Background(), options, root, rest, commandIO())
+}
+
+// follows reports whether args is a command that streams until killed.
+func follows(args []string) bool {
+	return args[0] == "events" || args[0] == "logs" && slices.Contains(args, "--follow")
+}
+
+// exitWhenNobodyReads ends a follower whose pipe has no reader left. A quiet
+// stream never writes, so it would otherwise outlive the window or script that
+// started it.
+func exitWhenNobodyReads() {
+	info, err := os.Stdout.Stat()
+	if err != nil || info.Mode()&(os.ModeNamedPipe|os.ModeSocket) == 0 {
+		return
+	}
+	go func() {
+		for range time.Tick(time.Second) {
+			if platform.ReaderGone(os.Stdout.Fd()) {
+				os.Exit(0)
+			}
+		}
+	}()
 }
 
 func main() {
@@ -314,6 +354,18 @@ func main() {
 	os.Setenv("PATH", env.WithKnownToolDirectories(os.Getenv("PATH"), os.Getenv("HOME")))
 
 	argv := os.Args[1:]
+	// Diagnostics: global flags and HEARTH_LOG / HEARTH_DEBUG. A CLI process is
+	// silent by default; the daemon logs at info to its own daemon.log (see
+	// daemon.RunDaemon) and inherits the exported level.
+	logSettings, argv, logErr := hlog.Resolve(argv, os.Getenv, hlog.LevelOff)
+	if logErr != nil {
+		fmt.Fprintln(os.Stderr, "hearth: "+logErr.Error())
+		os.Exit(cli.ExitUsage)
+	}
+	logSettings.Export()
+	hlog.Setup(logSettings, os.Stderr)
+	started := time.Now()
+	slog.Debug("hearth start", "version", version, "args", strings.Join(argv, " "))
 	if len(argv) > 0 && argv[0] == "_spawn1" {
 		os.Exit(runSpawn1(argv[1:]))
 	}
@@ -352,6 +404,7 @@ func main() {
 	default:
 		code = runCLI(root, rest)
 	}
+	slog.Debug("hearth exit", "code", code, "elapsed", time.Since(started))
 	// A Go exit runs no destructors — any helper whose cleanup mattered owns a
 	// context or a signal path (daemon.go wires SIGINT/SIGTERM itself), so a
 	// plain os.Exit here is correct.

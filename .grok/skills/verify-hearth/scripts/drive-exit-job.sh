@@ -135,6 +135,8 @@ assert doc == {"workspaces": []}, doc
 ' "$evidence/workspaces.json"
 
 root=$(mktemp -d "${TMPDIR:-/tmp}/hearth-verify-root.XXXXXX")
+# The daemon's command line carries the resolved path; on macOS TMPDIR is a symlink.
+root=$(cd "$root" && pwd -P)
 cat >"$root/hearth.yaml" <<'YAML'
 version: 1
 services:

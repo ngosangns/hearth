@@ -29,7 +29,9 @@ wait only on shared services; `__manager__` is reserved for manager-wide work (s
 ## Build, test, release
 
 From `go/`: `go test ./...`, `go vet ./...`, `gofmt -l .` (empty); `task test` / `task clippy` /
-`task ci` from the root. The suite needs `docker` + `tailscale` running, plus `nc`, `ps`, `sh`.
+`task ci` from the root, `task formal` for the
+models, race-detector properties and fuzzing, `task uat` / `task gate` for the recorded UAT bots
+(`bots/README.md`). A new command or window flow gets a UAT scenario. The suite needs `docker` + `tailscale` running, plus `nc`, `ps`, `sh`.
 
 A test that boots a `HearthManager` in-process must hold
 `defer (&manager.StopServicesOnDrop{Manager: m}).Stop()` for its whole body: `m.Close()` is a
@@ -39,7 +41,7 @@ leave-services shutdown and a panic skips explicit shutdown, so its real service
 
 **Install/refresh `hearth`** — `task install` builds into `~/.local/share/hearth/bin/hearth-<version>`
 (`CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(cat VERSION)"`), ad-hoc signs
-that file (never the live path), and symlinks `~/.local/bin/hearth` to it; `task go:build` leaves a
+that file on macOS only (never the live path; Linux has no `codesign`), and symlinks `~/.local/bin/hearth` to it; `task go:build` leaves a
 plain `go/hearth` (used by `scripts/catalog/smoke.sh`). `hearth update` downloads the GitHub asset
 `hearth-<tag>` into the same layout after verifying tag, asset name, `github.com` URL, size,
 `sha256`, executable bit, and a staged `--version` smoke test; it sends a bearer token only to
@@ -50,8 +52,9 @@ before the swap, previous file kept one generation. A running daemon keeps its o
 current executable that is not that symlink's regular file or one already in the versioned dir,
 anything but darwin-arm64, an equal version unless `--force`; never downgrades.
 
-**Release.** CI (`.github/workflows/ci.yml`) runs Go build + test + vet + gofmt on PRs and tags
-(`timeout-minutes: 90`), `workflow_call`-able with an optional `ref`. A `v*.*.*` tag runs CI; a
+**Release.** CI (`.github/workflows/ci.yml`), `workflow_call`-able with an optional `ref`, runs Go
+build + test + vet + gofmt, formal and UAT on `ubuntu-latest`, and Go tests + UAT once more on
+`macos-15-intel` (the one macOS job; keep code and tests portable to linux). A `v*.*.*` tag runs CI; a
 successful tag run triggers `.github/workflows/release.yml` (`workflow_run`, so a red tag never
 publishes; tag/sha from `github.event.workflow_run`) on the self-hosted runner (`timeout-minutes:
 60`), which builds, ad-hoc `codesign`s, and `gh release create --generate-notes` via
@@ -96,6 +99,8 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
 - An adopted process still alive is kept; a failing probe leaves it `running-unready` and the 1.5s
   loop keeps checking (start does not kill it; restart replaces it; one already gone is spawned
   again).
+- `lsof` field output must request every field it parses (`-Ffn`, not `-Fn`): only the macOS
+  `lsof` prints `f` unasked, and without it no cwd is read and restart fails closed on linux.
 - `ProcessAdapter.Inspect` is tri-state (`Observed|Gone|Unknown`); a probe that fails to spawn or
   times out is `Unknown`, never "gone" — a wedged `docker`/`ps` would otherwise let `stop` record
   `stopped` over a running container and `reconcile` mark a live service `Failed` (duplicate spawn).
@@ -139,8 +144,14 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
   Never `killpg` an unowned holder (untrusted group; pgid 1 untouchable). `SignalPID` re-verifies
   `lstart` before sending, so a recycled pid is never killed; `nil` from `PortHolders` means "cannot
   resolve" — fail closed.
+- Ownership of a posix row is pid + pgid + `lstart`; the command text is not compared, so a wrapper
+  script that `exec`s the real server (`worker-dev.sh` → `pnpm exec cf dev`) or a server that
+  rewrites its title stays `ready` across a daemon restart, and adoption stores the live command.
+  Only a different start time (reused pid) orphans.
 - `manager restart` reaps every other live daemon for the same root first. A root matches `hearth
-  daemon --root <path>` (either arg order; spaces allowed; a longer path is not a match);
+  [_spawn1|_spawn2] daemon --root <path>` (either arg order; spaces allowed; a longer path is not a
+  match; a relative `--root` is resolved against *that daemon's* cwd via `lsof`, never the caller's;
+  `ParseRoot` now absolutizes `--root`);
   `~/.hearth/shared` matches `hearth smp`. It signals those pids only (SIGTERM, then SIGKILL), never
   the group, so detached services keep running. A service `restart` reaps host processes in the cwd
   whose fingerprint is the logical command or the last stored identity, or whose argv0 is that
@@ -153,10 +164,37 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
   the adopt.
 - `spawnDetached` starts `_spawn1`, which starts `_spawn2` and exits; `_spawn2` runs the manager in
   the foreground — the double hop keeps the long-lived daemon out of a GUI client's macOS coalition,
-  so quitting the window does not stop it. Each hop uses `Setpgid` and a background `Wait`;
+  so quitting the window does not stop it. Each hop uses `Setsid` (own session, no controlling
+  terminal) and a background `Wait`, and drops the caller's session-scoped environment
+  (`platform.DetachedEnviron`: `ORCA_*`, `KIRO_SESSION_ID`, `TMUX`, …; `env.ResolveBaseEnvironment`
+  drops them for services too). Orca kills every process tagged with an agent relay's
+  `ORCA_PROVIDER_TREE` when that agent ends, so an inherited tag killed the daemon (`shutdown:
+  signal`) and its services whenever the agent that ran `ensure`/`restart` finished.
   `platform.IsPIDAlive` must reap our exited children and treat any other zombie as dead, or
   `manager restart` sits on "restarting daemon…" for the 300s stop timeout and `ClaimLock` spins.
   Never weaken a *running* pid into "dead" because a health check timed out.
+
+- A child that exits before its identity settles has exited, not failed to spawn: report its status.
+- A CLI follower (`events`, `logs --follow`) ends when its pipe loses its reader; the window does
+  not reap its children on quit.
+- A failed `--json` command still prints an object on stdout: clients check the exit code before
+  parsing it as a result.
+- A stop must reach a start that will never finish by itself: `RequestStop` (before the operation is
+  queued) cancels the start's token, and a reload `Retire`s ids so nothing restarts what it removes.
+  Never block reconcile or a queue on a process's lifetime.
+- Signal a whole process group only when the tree contains its leader; otherwise signal members one
+  by one. A failed stop restores the running row and re-arms its watchers, never leaves `stopping`.
+- A daemon bootstrap settles rows left in flight with no identity; an unreadable `state.json` is
+  moved aside, never overwritten. Lock claiming is serialized by a flock on `claim.lock`.
+- Operations on one service run in acceptance order and once per `requestId` (check and insert under
+  one lock).
+- A change to these paths runs `task formal` (`formal/README.md`: invariants, models, gaps).
+
+**Logging**
+
+- Diagnostics go through `internal/hlog` (slog + `redact.Text`), never `fmt.Print*` to stdout: stdout is command output and `--json`. `main` strips the global flags and exports the level as `HEARTH_LOG`, so the spawned daemon inherits it; a CLI is silent by default, the daemon logs at `info` to `daemon.log` (`hearth logs --daemon`). New log attributes with secret-looking keys are masked automatically; do not log service output or request bodies. A daemon's `shutdown: signal` line is followed by a
+`shutdown signal received` entry listing every live hearth process (a signal names no sender; a
+restarter is still alive while it waits), and an HTTP shutdown logs `shutdown requested over http`.
 
 **Daemon / state**
 
@@ -191,6 +229,14 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
   cursor is unusable, so the reply is the resync snapshot). The SSE stream copies that replay and
   registers the listener under the same lock, holding live events until snapshot frames are queued;
   a reset does not subscribe. Backpressure stays 64 frames.
+- `Reconcile` reads every row first, then takes each service's queue in turn; a start/restart can
+  run in between. Work under the queue must re-read the row (`reconcileLive` → `sameReconcileRow`)
+  — acting on the earlier snapshot wrote the dead previous generation over the new one (`failed`,
+  then `orphaned` beside a next-generation identity that no stop/start could clear).
+- Background tree samplers (`trackSpawned`, `armAdoptedWatch`, every 200 ms per service) share one
+  `ps` table read (`sampledProcessTree`, ≤400 ms old); an adopted posix leader seen there skips its
+  own `ps -p`. Stop/signal paths still read fresh (`ProcessTree`). Per-service reads were ~60 `ps`/s
+  and ~20% CPU for a dozen services.
 - **SSE is invalidation, not the source of truth for service rows.** `GET /v1/services` is
   authoritative; `service.lifecycle`, `manager.catalog-reloaded`, and
   `operation.accepted`/`operation.updated` only nudge a re-fetch, `service.log` only refreshes the
@@ -301,9 +347,7 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
   `18080/18443` with a pf rdr anchor (`com.apple/hearth`, `sudo pfctl -a … -f - && pfctl -e`).
   `additionalPorts` reserves that many extra contiguous ports (`{port2}`, …). `prepare` is the
   idempotent init hook (runs before every start via `preparation_command`); `run` must stay the
-  process `ps` keeps showing. A wrapper that works then `exec`s is adopted as the wrapper and
-  orphaned once the real server replaces it (stop still kills it — pid + start time match; start
-  does not re-adopt). A server that rewrites its title (nginx `master process …`) needs `shell` +
+  process `ps` keeps showing. A server that rewrites its title (nginx `master process …`) needs `shell` +
   `exec: true` so the identity is that settled line; a dedicated argv binary keeping the same
   absolute executable (Redis `setproctitle`) stays owned without it, and a start adopts an untracked
   copy instead of spawning one that cannot bind. `{projectBucket}` = `h-<projectId>` (S3 rejects the
@@ -321,8 +365,11 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
   `file://`) is rejected, and `catalog-url` is not read.
   There is no embedded catalog and no merge of recipes the file does not list. A relative `script`
   resolves beside that file (`CatalogURL` is `file://` plus the absolute path). The repo-root
-  `catalog.json` is the example `task catalog:write` regenerates; copying it into
-  `~/.hearth/shared/catalog.json` is how a machine gets the shipped recipes.
+  `catalog.json` is the example `task catalog:write` regenerates; its recipes run
+  `scripts/catalog/pack.sh`, so a machine gets them by copying both into `~/.hearth/shared/`.
+  Every catalog write goes through `editCatalog` (flock on `catalog.json.lock`) and `replaceFile`
+  (temp + fsync + rename). The ordered parser reads one JSON value, so check `json.Valid` before
+  rewriting a user's file.
 - Shared MongoDB runs `--replSet rs0` (consumers use transactions — e.g. engreel's
   `WithTransaction`) and `--wiredTigerCacheSizeGB 0.25`; its `provision` payload initiates rs0
   idempotently then writes the project-db marker, which is why the recipe needs the repacked
@@ -361,6 +408,9 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
 - The folder list is `~/Library/Application Support/HearthApp/workspaces.json` (`{ id, path,
   trusted, addedAt }`); `HEARTH_WORKSPACE_FILE` overrides it. `hearth workspaces list` reads it
   without creating it — a missing file is empty.
+- Layout follows the measured pane, not the window: use `ns_ui::body_width`/`width_probe`,
+  `fitted_split`, and `ns_ui::dialog`/`confirm_dialog` (Ely's `ConfirmDialog` cuts long messages).
+  The window UAT sweeps 384–2000 wide; add a new pane or dialog to `every_width`.
 - Destructive actions confirm explicitly: trust, forget (services keep running), stop/restart daemon
   (restart keeps services up), kill-unowned reclaim, and shared remove (`force` when attachments >
   0). Stop/restart/remove of a shared instance, and stop/restart of a project `shared:` row

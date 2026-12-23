@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -161,10 +162,15 @@ func (m *HearthManager) postOperation(w http.ResponseWriter, r *http.Request, _ 
 		return
 	}
 
+	// A stop or restart interrupts the start in front of it, which may be
+	// waiting on a job that never ends. Without this it would queue behind it.
+	stopRunning := func() {}
 	execute := func(handle *OperationHandle) *state.OperationError {
+		stopRunning()
 		return m.runServiceOperation(handle, serviceID, action, startServices, killUnowned)
 	}
 	rejected := func(handle *OperationHandle) {
+		stopRunning()
 		if len(startServices) > 0 {
 			m.clearQueuedStarts(startServices, handle.Snapshot().ID)
 		}
@@ -181,6 +187,9 @@ func (m *HearthManager) postOperation(w http.ResponseWriter, r *http.Request, _ 
 	if release != nil {
 		if action == state.OpStart {
 			m.queueStoppedServicesForStart(startServices, operation.ID)
+		}
+		if action == state.OpStop || action == state.OpRestart {
+			stopRunning = m.supervisor.RequestStop(serviceID)
 		}
 		release <- struct{}{}
 	} else if action == state.OpStart &&
@@ -382,6 +391,8 @@ func (m *HearthManager) startSelectedDag(selected []string, operation *Operation
 		label := ""
 		if st != nil {
 			switch st.ActualState {
+			case state.ActualRunning:
+				label = "Running"
 			case state.ActualSucceeded:
 				label = "Succeeded"
 			case state.ActualReady:
@@ -390,7 +401,12 @@ func (m *HearthManager) startSelectedDag(selected []string, operation *Operation
 				label = "Running"
 			}
 		}
+		interrupted := st != nil && (st.ActualState == state.ActualQueuedStart || st.ActualState == state.ActualPreparing || st.ActualState == state.ActualStarting || st.ActualState == state.ActualStopped)
 		m.stateMu.Unlock()
+		if label == "" && (interrupted || m.supervisor.StopRequested(serviceID)) {
+			m.operations.Trace(operation, "Skipped: "+serviceID+" (start cancelled)")
+			return startResult{serviceID: serviceID, outcome: outcomeSkipped}
+		}
 		if label != "" {
 			m.operations.Trace(operation, label+": "+serviceID)
 			return startResult{serviceID: serviceID, outcome: outcomeReady}
@@ -405,6 +421,7 @@ func (m *HearthManager) startSelectedDag(selected []string, operation *Operation
 		wg.Add(1)
 		go func(i int, id string) {
 			defer wg.Done()
+			defer operation.ReleaseTarget(id)
 			results[i] = start(id)
 		}(i, id)
 	}
@@ -899,6 +916,7 @@ func (m *HearthManager) postShutdown(w http.ResponseWriter, r *http.Request, _ m
 		writeHTTPError(w, newHTTPError(http.StatusConflict, "active_services", "Manager shutdown is refused while managed services are active"))
 		return
 	}
+	slog.Info("shutdown requested over http", "mode", mode, "remote", r.RemoteAddr, "request", requestID)
 	go m.Shutdown(shutdownMode)
 	operation, err := m.operations.Schedule(scheduleInput, func(*OperationHandle) *state.OperationError { return nil }, nil)
 	if err != nil {

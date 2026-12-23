@@ -433,10 +433,10 @@ func TestRestartRefusesAnOrphanedPidWhoseStartTimeChanged(t *testing.T) {
 	}
 }
 
-// `sh -c 'setup; exec server'`: the pid, group and start time stay, the command line becomes the
-// server's, and the row turns `orphaned`. That process is still this service, so stop kills it
-// and every group in its tree.
-func TestStopKillsAnOrphanedServiceWhosePidAndStartTimeStillMatch(t *testing.T) {
+// `sh -c 'setup; exec server'`: the pid, group and start time stay and the command line becomes
+// the server's. That process is still this service: the row stays ready, and stop kills it and
+// every group in its tree.
+func TestStopKillsAnExecedServiceWhosePidAndStartTimeStillMatch(t *testing.T) {
 	h := buildHarness(oneServiceCatalog(argvVerified("api", catalog.ReadinessSpec{Kind: "tcp", Port: port(8080)})))
 	h.probes.setTCPReady(8080, true)
 	if err := h.supervisor.Start("api", nil); err != nil {
@@ -448,7 +448,7 @@ func TestStopKillsAnOrphanedServiceWhosePidAndStartTimeStillMatch(t *testing.T) 
 	if err := h.supervisor.Status("api"); err != nil {
 		t.Fatal(err)
 	}
-	if h.host.stateOf("api").ActualState != state.ActualOrphaned {
+	if h.host.stateOf("api").ActualState != state.ActualReady {
 		t.Fatalf("state %s", h.host.stateOf("api").ActualState)
 	}
 	if err := h.supervisor.Stop("api", nil); err != nil {

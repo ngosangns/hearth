@@ -76,7 +76,8 @@ func ParsePsCommandRows(stdout string) []LiveProcess {
 	return out
 }
 
-// ParseLsofCwdMap parses `lsof -Fn` cwd records, keyed by pid. The first cwd
+// ParseLsofCwdMap parses `lsof -Ffn` cwd records, keyed by pid. The f field is
+// requested by name: only the macOS lsof prints it unasked. The first cwd
 // for a pid wins.
 func ParseLsofCwdMap(stdout string) map[int64]string {
 	out := map[int64]string{}
@@ -121,19 +122,74 @@ func SelectDuplicateDaemons(processes []LiveProcess, role DaemonRole, selfPid in
 }
 
 func isDuplicateDaemon(p LiveProcess, role DaemonRole) bool {
-	if role.Shared {
-		if isSmpDaemon(p.Command) {
-			return true
+	// `hearth smp` carries no root on its command line; its HOME decides which
+	// ~/.hearth/shared it serves.
+	if role.Shared && isSmpDaemon(p.Command) {
+		home, known := livePidHome(p.Pid)
+		return !known || pathsEqual(filepath.Join(home, ".hearth", "shared"), role.Root)
+	}
+	return daemonServesRoot(p, role.Root)
+}
+
+// livePidCwd resolves a pid's working directory. A package variable so tests
+// can stand in for `lsof`.
+var livePidCwd = lsofProcessCwd
+
+func lsofProcessCwd(pid int64) (string, bool) {
+	code, out, err := runPs([]string{"lsof", "-nP", "-d", "cwd", "-a", "-p", strconv.FormatInt(pid, 10), "-Ffn"})
+	if err != nil || code != 0 {
+		return "", false
+	}
+	cwd, ok := ParseLsofCwdMap(out)[pid]
+	return cwd, ok
+}
+
+// livePidHome reads another process's HOME. ok is false when the environment
+// cannot be read. A package variable so tests can stand in for it.
+var livePidHome = processHome
+
+func processHome(pid int64) (string, bool) {
+	id := strconv.FormatInt(pid, 10)
+	if environ, err := os.ReadFile("/proc/" + id + "/environ"); err == nil {
+		for _, entry := range strings.Split(string(environ), "\x00") {
+			if home, ok := strings.CutPrefix(entry, "HOME="); ok {
+				return home, true
+			}
 		}
-		if root := projectDaemonRoot(p.Command); root != nil && pathsEqual(*root, role.Root) {
-			return true
+		return "", false
+	}
+	// BSD `ps -E` appends the environment to the command line.
+	code, out, err := runPs([]string{"ps", "-E", "-ww", "-o", "command=", "-p", id})
+	if err != nil || code != 0 {
+		return "", false
+	}
+	for _, field := range strings.Fields(out) {
+		if home, ok := strings.CutPrefix(field, "HOME="); ok {
+			return home, true
 		}
+	}
+	return "", false
+}
+
+// daemonServesRoot reports whether p is a project daemon for root. A daemon
+// started as `--root .` shows a relative path in `ps`; that path means the
+// daemon's own cwd, never the cwd of whoever is looking, so it is resolved
+// against the daemon's cwd. Resolving it against the caller's cwd made a
+// restart in one project signal the daemon of another one.
+func daemonServesRoot(p LiveProcess, root string) bool {
+	daemonRoot := projectDaemonRoot(p.Command)
+	if daemonRoot == nil {
 		return false
 	}
-	if root := projectDaemonRoot(p.Command); root != nil && pathsEqual(*root, role.Root) {
-		return true
+	path := *daemonRoot
+	if !filepath.IsAbs(path) {
+		cwd, ok := livePidCwd(p.Pid)
+		if !ok {
+			return false
+		}
+		path = filepath.Join(cwd, path)
 	}
-	return false
+	return pathsEqual(path, root)
 }
 
 // CommandFingerprintMatches reports whether an observed `ps` command line
@@ -288,6 +344,13 @@ func projectDaemonRoot(command string) *string {
 	exe, rest, ok := splitExe(command)
 	if !ok || !isHearthBinaryName(fileName(exe)) {
 		return nil
+	}
+	// `hearth _spawn2 daemon --root <path>` is how a spawned daemon shows in `ps`.
+	for _, hop := range []string{"_spawn1", "_spawn2"} {
+		if afterHop, ok := stripToken(rest, hop); ok {
+			rest = afterHop
+			break
+		}
 	}
 	if afterDaemon, ok := stripToken(rest, "daemon"); ok {
 		path, ok := stripToken(afterDaemon, "--root")
@@ -550,7 +613,7 @@ func matchServiceProcesses(projectRoot string, queries []serviceProcessQuery) (m
 	for _, hit := range hits {
 		spec = append(spec, strconv.FormatInt(hit.process.Pid, 10))
 	}
-	lsofCode, lsofOut, err := runPs([]string{"lsof", "-nP", "-d", "cwd", "-a", "-p", strings.Join(spec, ","), "-Fn"})
+	lsofCode, lsofOut, err := runPs([]string{"lsof", "-nP", "-d", "cwd", "-a", "-p", strings.Join(spec, ","), "-Ffn"})
 	if err != nil || lsofCode == -1 {
 		return nil, false
 	}

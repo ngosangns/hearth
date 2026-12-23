@@ -205,3 +205,34 @@ func isSecretFlag(arg string) bool {
 	}
 	return IsSecretKey(name)
 }
+
+var (
+	authorizationPattern = regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic|token)\s+)?[^\s"',}]+`)
+	bearerPattern        = regexp.MustCompile(`(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{6,}`)
+	urlPasswordPattern   = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]+:)[^\s@/]+(@)`)
+	keyValuePattern      = regexp.MustCompile(`(["']?)([A-Za-z_][A-Za-z0-9_-]*)(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,}"']+)`)
+)
+
+// Text masks secrets inside free text such as a log line: an Authorization
+// header value, a bearer token, a URL userinfo password, and the value of any
+// KEY=value, "key": "value" or key: value pair whose key is a secret key.
+// Text that holds none of these is returned unchanged.
+func Text(s string) string {
+	if s == "" {
+		return s
+	}
+	s = authorizationPattern.ReplaceAllString(s, "${1}"+Mask)
+	s = bearerPattern.ReplaceAllString(s, "${1}"+Mask)
+	s = urlPasswordPattern.ReplaceAllString(s, "${1}"+Mask+"${2}")
+	return keyValuePattern.ReplaceAllStringFunc(s, func(m string) string {
+		parts := keyValuePattern.FindStringSubmatch(m)
+		if parts == nil || !IsSecretKey(parts[2]) || strings.Contains(parts[4], Mask) {
+			return m
+		}
+		value := Mask
+		if strings.HasPrefix(parts[4], `"`) {
+			value = `"` + Mask + `"`
+		}
+		return parts[1] + parts[2] + parts[3] + value
+	})
+}

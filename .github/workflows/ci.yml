@@ -19,11 +19,8 @@ permissions:
 
 jobs:
   go-test:
-    # The self-hosted runner shares a user account with other repos' runners: never run code from
-    # a fork's pull request on it. Same-repo PRs and pushes run as usual.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macmini]
-    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: go
@@ -31,14 +28,22 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
-      # The runner service has no login-shell PATH; see the action for why.
-      - uses: ./.github/actions/toolchain-path
+      - uses: actions/setup-go@v6
         with:
-          tools: go
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Install lsof and nc
+        run: |
+          if ! command -v lsof >/dev/null || ! command -v nc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y lsof netcat-openbsd
+          fi
       - run: go version
       - run: go build ./...
       - run: go test ./...
       - run: go vet ./...
+      # The release target: type-checks the darwin-only files this runner does not build.
+      - run: GOOS=darwin GOARCH=arm64 go vet -tags uat ./...
       - name: gofmt check
         run: |
           set -euo pipefail
@@ -47,3 +52,70 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
+
+  formal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install lsof and nc
+        run: |
+          if ! command -v lsof >/dev/null || ! command -v nc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y lsof netcat-openbsd
+          fi
+      - run: formal/check.sh
+
+  uat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Install lsof and nc
+        run: |
+          if ! command -v lsof >/dev/null || ! command -v nc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y lsof netcat-openbsd
+          fi
+      - run: node bots/run-bot.mjs --role uat --out "$RUNNER_TEMP/uat"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uat-recordings
+          path: ${{ runner.temp }}/uat
+
+  # hearth manages processes on macOS, so process groups, `ps`/`lsof` parsing, reaping, sessions
+  # and the daemon lifecycle are also run there. Hosted Intel label: arm64 jobs often went
+  # unacquired. The self-hosted runner is not used here, so fork PRs stay safe.
+  macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - run: go test ./...
+      - run: go test -tags uat -count=1 ./uat

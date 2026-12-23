@@ -26,7 +26,7 @@ func TestARewrittenProcessTitleStaysTheSameService(t *testing.T) {
 	}
 }
 
-func TestADifferentExecutableOnTheSamePidIsNotOwned(t *testing.T) {
+func TestAnExecedProgramOnTheSamePidAndStartTimeStaysOwned(t *testing.T) {
 	h := buildHarness(oneServiceCatalog(redisService()))
 	h.probes.setTCPReady(6380, true)
 	if err := h.supervisor.Start("redis", nil); err != nil {
@@ -34,6 +34,24 @@ func TestADifferentExecutableOnTheSamePidIsNotOwned(t *testing.T) {
 	}
 	pid := posixPid(t, h, "redis")
 	h.process.rewriteCommandLine(pid, "/other/bin/nginx 127.0.0.1:80")
+	h.supervisor.Reconcile()
+	st := h.host.stateOf("redis")
+	if st.ActualState == state.ActualOrphaned {
+		t.Fatal("same pid, group and start time is the same process, whatever it exec'd")
+	}
+	if st.Identity == nil || st.Identity.CommandFingerprint != "rewritten:/other/bin/nginx 127.0.0.1:80" {
+		t.Fatalf("adoption must record the live command, got %+v", st.Identity)
+	}
+}
+
+func TestAPidReusedByAnotherProgramIsNotOwned(t *testing.T) {
+	h := buildHarness(oneServiceCatalog(redisService()))
+	h.probes.setTCPReady(6380, true)
+	if err := h.supervisor.Start("redis", nil); err != nil {
+		t.Fatal(err)
+	}
+	pid := posixPid(t, h, "redis")
+	h.process.reusePid(pid, "Fake Jan  1 00:00:99 2024", "other")
 	h.supervisor.Reconcile()
 	if h.host.stateOf("redis").ActualState != state.ActualOrphaned {
 		t.Fatalf("state %s", h.host.stateOf("redis").ActualState)
@@ -199,5 +217,36 @@ func TestASharedServerBinaryIsNotADuplicateOfAnotherService(t *testing.T) {
 		if s.pid == 4242 {
 			t.Fatalf("unexpected signal to 4242: %v", h.process.pidSignals())
 		}
+	}
+}
+
+// Reconcile reads every row first and then takes each service's queue in
+// turn, so a restart can run between the read and the reconcile. The stale
+// row (the previous process, now gone) must not be written over the new one.
+func TestReconcileOfAStaleRowLeavesTheRestartedServiceAlone(t *testing.T) {
+	h := buildHarness(oneServiceCatalog(argvVerified("api", catalog.ReadinessSpec{Kind: "tcp", Port: port(8080)})))
+	h.probes.setTCPReady(8080, true)
+	if err := h.supervisor.Start("api", nil); err != nil {
+		t.Fatal(err)
+	}
+	stale := *h.host.stateOf("api")
+	if err := h.supervisor.Restart("api", nil); err != nil {
+		t.Fatal(err)
+	}
+	fresh := *h.host.stateOf("api")
+	if fresh.Generation == stale.Generation {
+		t.Fatalf("restart kept generation %d", fresh.Generation)
+	}
+	h.supervisor.queues.Run("api", func() { h.supervisor.reconcileLive(stale) })
+	st := h.host.stateOf("api")
+	if st.ActualState != state.ActualReady || st.Generation != fresh.Generation {
+		t.Fatalf("stale reconcile rewrote the row: %s generation %d (want ready %d), error %v",
+			st.ActualState, st.Generation, fresh.Generation, st.Error)
+	}
+	if err := h.supervisor.Status("api"); err != nil {
+		t.Fatal(err)
+	}
+	if h.host.stateOf("api").ActualState != state.ActualReady {
+		t.Fatalf("state %s", h.host.stateOf("api").ActualState)
 	}
 }
