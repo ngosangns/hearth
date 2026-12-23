@@ -19,10 +19,8 @@ permissions:
 
 jobs:
   go-test:
-    # GitHub-hosted macOS arm64: the self-hosted macmini runner is offline, and a hosted runner is
-    # safe for fork PRs too. publish.yml and release.yml still use macmini for signing.
-    runs-on: macos-15
-    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: go
@@ -34,10 +32,18 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
+      - name: Install lsof and nc
+        run: |
+          if ! command -v lsof >/dev/null || ! command -v nc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y lsof netcat-openbsd
+          fi
       - run: go version
       - run: go build ./...
       - run: go test ./...
       - run: go vet ./...
+      # The release target: type-checks the darwin-only files this runner does not build.
+      - run: GOOS=darwin GOARCH=arm64 go vet -tags uat ./...
       - name: gofmt check
         run: |
           set -euo pipefail
@@ -48,7 +54,7 @@ jobs:
           fi
 
   formal:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -62,10 +68,16 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Install lsof and nc
+        run: |
+          if ! command -v lsof >/dev/null || ! command -v nc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y lsof netcat-openbsd
+          fi
       - run: formal/check.sh
 
   uat:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -75,9 +87,35 @@ jobs:
         with:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.sum
+      - name: Install lsof and nc
+        run: |
+          if ! command -v lsof >/dev/null || ! command -v nc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y lsof netcat-openbsd
+          fi
       - run: node bots/run-bot.mjs --role uat --out "$RUNNER_TEMP/uat"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: uat-recordings
           path: ${{ runner.temp }}/uat
+
+  # hearth manages processes on macOS, so process groups, `ps`/`lsof` parsing, reaping, sessions
+  # and the daemon lifecycle are also run there. Hosted Intel label: arm64 jobs often went
+  # unacquired. The self-hosted runner is not used here, so fork PRs stay safe.
+  macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - run: go test ./...
+      - run: go test -tags uat -count=1 ./uat

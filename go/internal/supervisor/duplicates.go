@@ -76,7 +76,8 @@ func ParsePsCommandRows(stdout string) []LiveProcess {
 	return out
 }
 
-// ParseLsofCwdMap parses `lsof -Fn` cwd records, keyed by pid. The first cwd
+// ParseLsofCwdMap parses `lsof -Ffn` cwd records, keyed by pid. The f field is
+// requested by name: only the macOS lsof prints it unasked. The first cwd
 // for a pid wins.
 func ParseLsofCwdMap(stdout string) map[int64]string {
 	out := map[int64]string{}
@@ -135,7 +136,7 @@ func isDuplicateDaemon(p LiveProcess, role DaemonRole) bool {
 var livePidCwd = lsofProcessCwd
 
 func lsofProcessCwd(pid int64) (string, bool) {
-	code, out, err := runPs([]string{"lsof", "-nP", "-d", "cwd", "-a", "-p", strconv.FormatInt(pid, 10), "-Fn"})
+	code, out, err := runPs([]string{"lsof", "-nP", "-d", "cwd", "-a", "-p", strconv.FormatInt(pid, 10), "-Ffn"})
 	if err != nil || code != 0 {
 		return "", false
 	}
@@ -612,7 +613,7 @@ func matchServiceProcesses(projectRoot string, queries []serviceProcessQuery) (m
 	for _, hit := range hits {
 		spec = append(spec, strconv.FormatInt(hit.process.Pid, 10))
 	}
-	lsofCode, lsofOut, err := runPs([]string{"lsof", "-nP", "-d", "cwd", "-a", "-p", strings.Join(spec, ","), "-Fn"})
+	lsofCode, lsofOut, err := runPs([]string{"lsof", "-nP", "-d", "cwd", "-a", "-p", strings.Join(spec, ","), "-Ffn"})
 	if err != nil || lsofCode == -1 {
 		return nil, false
 	}

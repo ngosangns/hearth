@@ -52,8 +52,9 @@ before the swap, previous file kept one generation. A running daemon keeps its o
 current executable that is not that symlink's regular file or one already in the versioned dir,
 anything but darwin-arm64, an equal version unless `--force`; never downgrades.
 
-**Release.** CI (`.github/workflows/ci.yml`) runs Go build + test + vet + gofmt on PRs and tags
-(`timeout-minutes: 90`), `workflow_call`-able with an optional `ref`. A `v*.*.*` tag runs CI; a
+**Release.** CI (`.github/workflows/ci.yml`), `workflow_call`-able with an optional `ref`, runs Go
+build + test + vet + gofmt, formal and UAT on `ubuntu-latest`, and Go tests + UAT once more on
+`macos-15-intel` (the one macOS job; keep code and tests portable to linux). A `v*.*.*` tag runs CI; a
 successful tag run triggers `.github/workflows/release.yml` (`workflow_run`, so a red tag never
 publishes; tag/sha from `github.event.workflow_run`) on the self-hosted runner (`timeout-minutes:
 60`), which builds, ad-hoc `codesign`s, and `gh release create --generate-notes` via
@@ -98,6 +99,8 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
 - An adopted process still alive is kept; a failing probe leaves it `running-unready` and the 1.5s
   loop keeps checking (start does not kill it; restart replaces it; one already gone is spawned
   again).
+- `lsof` field output must request every field it parses (`-Ffn`, not `-Fn`): only the macOS
+  `lsof` prints `f` unasked, and without it no cwd is read and restart fails closed on linux.
 - `ProcessAdapter.Inspect` is tri-state (`Observed|Gone|Unknown`); a probe that fails to spawn or
   times out is `Unknown`, never "gone" — a wedged `docker`/`ps` would otherwise let `stop` record
   `stopped` over a running container and `reconcile` mark a live service `Failed` (duplicate spawn).

@@ -7,9 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ngosangns/hearth/go/internal/shared"
 )
 
 const recipe = `{"version":1,"services":{"echo":{"versions":{"1.0.0":{
@@ -34,9 +35,7 @@ func sharedSandbox(t *testing.T, config string) *sandbox {
 	s := newSandbox(t, config)
 	dir := filepath.Join(s.home, "catalog")
 	os.MkdirAll(dir, 0o755)
-	arch := map[string]string{"arm64": "arm64", "amd64": "x86_64"}[runtime.GOARCH]
-	platform := runtime.GOOS + "-" + arch
-	os.WriteFile(filepath.Join(dir, "catalog.json"), []byte(fmt.Sprintf(recipe, platform, strings.Repeat("0", 64))), 0o644)
+	os.WriteFile(filepath.Join(dir, "catalog.json"), []byte(fmt.Sprintf(recipe, shared.SharedArtifactPlatform, strings.Repeat("0", 64))), 0o644)
 	os.WriteFile(filepath.Join(dir, "pack.sh"), []byte(packScript), 0o755)
 	s.env = append(s.env, "HEARTH_SHARED_CATALOG_URL=file://"+filepath.Join(dir, "catalog.json"))
 	return s

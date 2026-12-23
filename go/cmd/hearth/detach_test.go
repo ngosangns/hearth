@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -44,7 +43,7 @@ func TestSpawnedDaemonLeavesTheCallersSessionAndAgentTree(t *testing.T) {
 	defer hearth("manager", "stop", "--yes")
 
 	pid := daemonPid(t, bin, root)
-	sid, err := syscall.Getsid(pid)
+	sid, err := getsid(pid)
 	if err != nil {
 		t.Fatal(err)
 	}
