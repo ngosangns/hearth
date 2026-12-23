@@ -317,6 +317,11 @@ func Ensure(ctx context.Context, root string, options *Options) (*Client, error)
 			))
 		}
 		if lastBootstrapping != nil {
+			// The port is published a moment before the lock proof. A daemon
+			// that is still alive is finishing that, not gone.
+			if platform.IsPIDAlive(*lastBootstrapping) && elapsed < ensureBootstrapWait {
+				continue
+			}
 			// One more look: it may have published its port between the two reads.
 			if d := discoverWith(ctx, io, doer, root, options.Catalog); d.Kind == DiscoveryLive {
 				return d.Client, nil

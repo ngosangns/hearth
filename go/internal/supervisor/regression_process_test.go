@@ -21,7 +21,16 @@ func TestRegressionStopSignalsForeignGroup(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); _ = cmd.Wait() }()
+	waited := make(chan struct{})
+	var reading bool
+	defer func() {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if reading {
+			<-waited // the reader below owns Wait
+		} else {
+			_ = cmd.Wait()
+		}
+	}()
 	buf := make([]byte, 64)
 	text := ""
 	for strings.Count(text, "\n") < 2 {
@@ -57,13 +66,24 @@ func TestRegressionLateForkSurvivesStop(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); _ = cmd.Wait() }()
+	waited := make(chan struct{})
+	var reading bool
+	defer func() {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if reading {
+			<-waited // the reader below owns Wait
+		} else {
+			_ = cmd.Wait()
+		}
+	}()
 	buf := make([]byte, 64)
 	_, _ = out.Read(buf)
 	leader := int64(cmd.Process.Pid)
 	obs, _ := observedSystemProcessWithCommand(leader)
 	got := make(chan int64, 1)
+	reading = true
 	go func() {
+		defer close(waited)
 		n, _ := out.Read(buf)
 		p, _ := strconv.ParseInt(strings.TrimSpace(string(buf[:n])), 10, 64)
 		got <- p
@@ -79,5 +99,37 @@ func TestRegressionLateForkSurvivesStop(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if o, _ := observedSystemProcessWithCommand(child); o != nil && child > 1 {
 		t.Errorf("stop reported success but late child %d is alive", child)
+	}
+}
+
+// A command that ends before its identity settles has exited, not failed to
+// spawn: a quick job is succeeded or failed by its status.
+func TestRegressionCommandFasterThanIdentitySettle(t *testing.T) {
+	adapter := NewDefaultProcessAdapter(t.TempDir(), t.TempDir(), map[string]string{"PATH": "/usr/bin:/bin"})
+	for _, c := range []struct {
+		command catalog.CommandSpec
+		code    int32
+	}{
+		{catalog.CommandSpec{Shell: "true"}, 0},
+		{catalog.CommandSpec{Shell: "exit 3"}, 3},
+		{catalog.CommandSpec{Argv: []string{"true"}}, 0},
+	} {
+		started := time.Now()
+		command := catalog.ServiceCommand{Command: c.command}
+		managed, err := adapter.Spawn(SpawnInput{Command: command, CommandFingerprint: NormalizeCommandFingerprint(&command), ServiceID: "job"}, func(string) {})
+		if err != nil {
+			t.Fatalf("%+v: %v", c.command, err)
+		}
+		select {
+		case code := <-managed.Exited:
+			if code != c.code {
+				t.Fatalf("%+v: exit %d, want %d", c.command, code, c.code)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%+v: no exit reported", c.command)
+		}
+		if time.Since(started) > 5*time.Second {
+			t.Fatalf("%+v: took %s", c.command, time.Since(started))
+		}
 	}
 }

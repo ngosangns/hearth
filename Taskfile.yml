@@ -22,6 +22,21 @@ tasks:
     cmds:
       - formal/check.sh
 
+  bot:
+    desc: Run an in-repo check bot (`task bot -- --role uat`; see bots/README.md)
+    cmds:
+      - node bots/run-bot.mjs {{.CLI_ARGS}}
+
+  uat:
+    desc: Recorded terminal UAT in a throwaway HOME
+    cmds:
+      - node bots/run-bot.mjs --role uat
+
+  gate:
+    desc: Every check bot (Go, formal, UAT, window)
+    cmds:
+      - node bots/run-bot.mjs --role gate
+
   install:
     desc: Build release hearth (ad-hoc signed on macOS) and symlink ~/.local/bin/hearth to it
     dir: go

@@ -30,7 +30,8 @@ wait only on shared services; `__manager__` is reserved for manager-wide work (s
 
 From `go/`: `go test ./...`, `go vet ./...`, `gofmt -l .` (empty); `task test` / `task clippy` /
 `task ci` from the root, `task formal` for the
-models, race-detector properties and fuzzing. The suite needs `docker` + `tailscale` running, plus `nc`, `ps`, `sh`.
+models, race-detector properties and fuzzing, `task uat` / `task gate` for the recorded UAT bots
+(`bots/README.md`). A new command or window flow gets a UAT scenario. The suite needs `docker` + `tailscale` running, plus `nc`, `ps`, `sh`.
 
 A test that boots a `HearthManager` in-process must hold
 `defer (&manager.StopServicesOnDrop{Manager: m}).Stop()` for its whole body: `m.Close()` is a
@@ -170,6 +171,11 @@ client. It is **3** since `readiness: { kind: log }` and per-service `restart:` 
   `manager restart` sits on "restarting daemon…" for the 300s stop timeout and `ClaimLock` spins.
   Never weaken a *running* pid into "dead" because a health check timed out.
 
+- A child that exits before its identity settles has exited, not failed to spawn: report its status.
+- A CLI follower (`events`, `logs --follow`) ends when its pipe loses its reader; the window does
+  not reap its children on quit.
+- A failed `--json` command still prints an object on stdout: clients check the exit code before
+  parsing it as a result.
 - A stop must reach a start that will never finish by itself: `RequestStop` (before the operation is
   queued) cancels the start's token, and a reload `Retire`s ids so nothing restarts what it removes.
   Never block reconcile or a queue on a process's lifetime.

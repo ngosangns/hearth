@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -299,6 +300,11 @@ func runCLI(root string, rest []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return updater.ExitCode(err)
 	}
+	// An unknown command is a usage error wherever it is typed, so it is
+	// reported before the missing catalog would be.
+	if !cli.NeedsCatalog(rest[0]) {
+		return cli.Main(context.Background(), &cli.Options{}, root, rest, commandIO())
+	}
 	loadStart := time.Now()
 	loaded, err := configfile.LoadCatalog(root)
 	if err != nil {
@@ -313,7 +319,32 @@ func runCLI(root string, rest []string) int {
 	// commandIO wires the port-conflict prompt and the exit-6 gates from the
 	// same terminal check. A non-terminal stdin leaves Confirm nil, so a plain
 	// start still goes through and nothing is killed without --yes.
+	if follows(rest) {
+		exitWhenNobodyReads()
+	}
 	return cli.Main(context.Background(), options, root, rest, commandIO())
+}
+
+// follows reports whether args is a command that streams until killed.
+func follows(args []string) bool {
+	return args[0] == "events" || args[0] == "logs" && slices.Contains(args, "--follow")
+}
+
+// exitWhenNobodyReads ends a follower whose pipe has no reader left. A quiet
+// stream never writes, so it would otherwise outlive the window or script that
+// started it.
+func exitWhenNobodyReads() {
+	info, err := os.Stdout.Stat()
+	if err != nil || info.Mode()&(os.ModeNamedPipe|os.ModeSocket) == 0 {
+		return
+	}
+	go func() {
+		for range time.Tick(time.Second) {
+			if platform.ReaderGone(os.Stdout.Fd()) {
+				os.Exit(0)
+			}
+		}
+	}()
 }
 
 func main() {

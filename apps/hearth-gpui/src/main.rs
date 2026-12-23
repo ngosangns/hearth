@@ -5303,6 +5303,25 @@ fn event_invalidates_board(line: &str) -> bool {
     )
 }
 
+/// The rows of a successful `status --json`. A failed one still prints a JSON
+/// object (`{"error":…}`), which must not read as a workspace with no services.
+fn live_services(ok: bool, stdout: &str) -> Option<Vec<Service>> {
+    if !ok {
+        return None;
+    }
+    let file = serde_json::from_str::<StatusFile>(stdout).ok()?;
+    let mut services: Vec<Service> = file
+        .services
+        .into_iter()
+        .map(|service| Service {
+            id: service.id,
+            state: service.actual_state,
+        })
+        .collect();
+    sort_services(&mut services);
+    Some(services)
+}
+
 fn load_board(root: &str) -> Board {
     let status = hearth(Some(root), &["status", "--json"]);
     let urls = hearth(Some(root), &["urls", "--json"]);
@@ -5312,20 +5331,9 @@ fn load_board(root: &str) -> Board {
         .find_map(|name| std::fs::read_to_string(Path::new(root).join(name)).ok())
         .unwrap_or_default();
     let catalog = catalog::parse_catalog(&catalog_text);
-    let (services, note) = match serde_json::from_str::<StatusFile>(&status.stdout) {
-        Ok(file) => {
-            let mut services: Vec<Service> = file
-                .services
-                .into_iter()
-                .map(|service| Service {
-                    id: service.id,
-                    state: service.actual_state,
-                })
-                .collect();
-            sort_services(&mut services);
-            (services, String::new())
-        }
-        Err(_) => (stopped_services(&catalog), status.text()),
+    let (services, note) = match live_services(status.ok, &status.stdout) {
+        Some(services) => (services, String::new()),
+        None => (stopped_services(&catalog), status.text()),
     };
     let url_rows = serde_json::from_str::<UrlFile>(&urls.stdout)
         .map(|file| file.urls)
@@ -7599,5 +7607,18 @@ mod command_arg_tests {
         );
         assert_eq!(target_args("stop", "api", false), ["stop", "api"]);
         assert_eq!(target_args("restart", "api", false), ["restart", "api"]);
+    }
+}
+
+#[cfg(test)]
+mod live_services_tests {
+    use super::live_services;
+
+    #[test]
+    fn a_failed_status_is_not_an_empty_workspace() {
+        let error = r#"{"error":{"code":"unavailable","exit":3,"message":"down"}}"#;
+        assert!(live_services(false, error).is_none());
+        let rows = r#"{"services":[{"serviceId":"web","actualState":"ready"}]}"#;
+        assert_eq!(live_services(true, rows).map(|rows| rows.len()), Some(1));
     }
 }

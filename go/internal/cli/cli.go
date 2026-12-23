@@ -639,6 +639,15 @@ func Main(ctx context.Context, options *Options, root string, argv []string, io 
 	return code
 }
 
+// NeedsCatalog reports whether command runs against a project catalog.
+func NeedsCatalog(command string) bool {
+	switch command {
+	case "doctor", "cleanup", "manager", "status", "urls", "events", "start", "stop", "restart", "operation", "logs":
+		return true
+	}
+	return false
+}
+
 func mainInner(ctx context.Context, options *Options, root string, argv []string, io *Io) (int, error) {
 	if text, ok := HelpFor(argv); ok {
 		out(io, text)
