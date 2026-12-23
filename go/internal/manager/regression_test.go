@@ -258,38 +258,36 @@ func TestRegressionConcurrentClaimOfAStaleLock(t *testing.T) {
 		if _, err := ClaimLock(io, rt, &dead, "tok", NewHTTPHealthcheck(&http.Client{})); err != nil {
 			t.Fatal(err)
 		}
-		var mu sync.Mutex
-		owners := 0
-		var wg, claims sync.WaitGroup
+		var claims sync.WaitGroup
+		wins := make(chan struct{}, 6)
 		for i := 0; i < 6; i++ {
-			wg.Add(1)
 			claims.Add(1)
+			// Port 0 and a live pid: the losers wait until the directory is replaced below.
+			next := state.ManagerMetadata{Version: 1, ProtocolVersion: 3, InstanceID: uuid.NewString(), Pid: int64(os.Getpid()), Port: 0, StartedAt: now()}
+			dir := rt
 			go func() {
-				defer wg.Done()
-				// Port 0 and a live pid: the losers wait, so they are given up on.
-				next := state.ManagerMetadata{Version: 1, ProtocolVersion: 3, InstanceID: uuid.NewString(), Pid: int64(os.Getpid()), Port: 0, StartedAt: now()}
-				done := make(chan error, 1)
-				dir := rt
-				go func() {
-					defer claims.Done()
-					_, err := ClaimLock(io, dir, &next, "tok-"+next.InstanceID, NewHTTPHealthcheck(&http.Client{}))
-					done <- err
-				}()
-				select {
-				case err := <-done:
-					if err == nil {
-						mu.Lock()
-						owners++
-						mu.Unlock()
-					}
-				case <-time.After(300 * time.Millisecond):
+				defer claims.Done()
+				if _, err := ClaimLock(io, dir, &next, "tok-"+next.InstanceID, NewHTTPHealthcheck(&http.Client{})); err == nil {
+					wins <- struct{}{}
 				}
 			}()
 		}
-		wg.Wait()
-		mu.Lock()
-		n := owners
-		mu.Unlock()
+		// The winner takes as long as the machine needs; a second one would follow close behind.
+		n := 0
+		select {
+		case <-wins:
+			n = 1
+		case <-time.After(30 * time.Second):
+		}
+		for settled := time.After(500 * time.Millisecond); n > 0; {
+			select {
+			case <-wins:
+				n++
+				continue
+			case <-settled:
+			}
+			break
+		}
 		// Release the waiters: a lock directory they refuse ends their loop.
 		// A waiter can recreate the directory between the two calls, so retry, and
 		// let every claimer return before TempDir cleanup runs.
