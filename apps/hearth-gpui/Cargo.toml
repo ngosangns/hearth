@@ -16,7 +16,7 @@ devtools = ["ns-ui/devtools"]
 [dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.8" }
 ely-gpui-component = { git = "https://github.com/ELY-Open-Source/Ely-GPUI-Components", rev = "cd365e92ea0c4467c439b8253963461ba0f6d155" }
-ns-ui = { git = "https://github.com/ngosangns/ns-gpui", rev = "c589b091c79d0d80d497343e4fb1a41aad539b25" }
+ns-ui = { git = "https://github.com/ngosangns/ns-gpui", rev = "933ceaec4c6208359241c5569f16bd0860262d9c" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

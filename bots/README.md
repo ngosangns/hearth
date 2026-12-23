@@ -37,7 +37,7 @@ screen for under a minute.
 | `go/uat/lifecycle_test.go` | `manager ensure/status/restart/stop/reload`, start/stop/restart of services and groups, every readiness kind that needs no Docker or tailnet, restart limits, adoption after a daemon crash, port conflicts and `--kill-unowned` (flag and terminal prompt), logs, URLs, events, operations, legacy and corrupt `state.json`, `cleanup` |
 | `go/uat/shared_test.go` | every `shared` subcommand against a local recipe, secret masking, confirmations, two projects sharing one instance |
 | `go/internal/updater/upgrade_test.go` | upgrade, reinstall, no downgrade, every rejected release, concurrent updates |
-| `bots/window-uat.py` | workspaces pane, stopped/running/failed rows, logs, groups, shared pane, trust, stopped daemon, quit |
+| `bots/window-uat.py` | workspaces pane, stopped/running/failed rows, logs, groups, shared pane, trust, stopped daemon, layout and dialogs from 384 to 2000 wide, quit |
 
 ## Not covered
 

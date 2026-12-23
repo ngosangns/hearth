@@ -398,6 +398,9 @@ restarter is still alive while it waits), and an HTTP shutdown logs `shutdown re
 - The folder list is `~/Library/Application Support/HearthApp/workspaces.json` (`{ id, path,
   trusted, addedAt }`); `HEARTH_WORKSPACE_FILE` overrides it. `hearth workspaces list` reads it
   without creating it — a missing file is empty.
+- Layout follows the measured pane, not the window: use `ns_ui::body_width`/`width_probe`,
+  `fitted_split`, and `ns_ui::dialog`/`confirm_dialog` (Ely's `ConfirmDialog` cuts long messages).
+  The window UAT sweeps 384–2000 wide; add a new pane or dialog to `every_width`.
 - Destructive actions confirm explicitly: trust, forget (services keep running), stop/restart daemon
   (restart keeps services up), kill-unowned reclaim, and shared remove (`force` when attachments >
   0). Stop/restart/remove of a shared instance, and stop/restart of a project `shared:` row

@@ -202,10 +202,42 @@ def stopped_daemon_stays_stopped():
     shot("daemon-stopped")
 
 
-def resize():
-    assert send("resize", width=900, height=600)["ok"]
-    time.sleep(0.5)
-    shot("narrow")
+def every_width():
+    """The board, the log and the overlays hold their layout from the minimum
+    window to a wide one, not only at the default size."""
+    assert send("workspace", index=0)["ok"]
+    settled(services=3)
+    height, bad = 600, []
+    for width in (384, 480, 600, 719, 720, 790, 860, 868, 900, 1100, 1300, 1600, 2000):
+        assert send("resize", width=width, height=height)["ok"]
+        time.sleep(0.2)
+        shot(f"board-{width}")
+        if frames[-1][2]["bodyWidth"] < 280:
+            bad.append((width, "board under its minimum", frames[-1][2]["bodyWidth"]))
+    assert send("service", id="web")["ok"]
+    wait("log rows", lambda: state()["logLines"] > 0)
+    for width in (384, 720, 900, 1600):
+        send("resize", width=width, height=height)
+        time.sleep(0.2)
+        shot(f"log-{width}")
+        # the status bar is 24 high; a list that runs under it hides the newest lines
+        if not 200 < frames[-1][2]["logBottom"] <= height - 24:
+            bad.append((width, "log list leaves the window", frames[-1][2]["logBottom"]))
+    for name in ("confirm", "palette", "toast", "update"):
+        for width in (384, 900):
+            send("resize", width=width, height=height)
+            assert send("overlay", name=name)["ok"]
+            time.sleep(0.4)
+            shot(f"{name}-{width}")
+            send("overlay", name="none")
+    assert send("panel", name="settings")["ok"]
+    for width in (384, 900):
+        send("resize", width=width, height=height)
+        time.sleep(0.2)
+        shot(f"settings-{width}")
+    send("panel", name="none")
+    send("resize", width=1100, height=720)
+    assert not bad, bad
 
 
 try:
@@ -227,7 +259,7 @@ try:
         ("shared pane draws without smp", shared_pane),
         ("untrusted workspace gets no daemon", untrusted_workspace),
         ("stopped daemon stays stopped", stopped_daemon_stays_stopped),
-        ("narrow window", resize),
+        ("layout from 384 to 2000 wide", every_width),
     ]:
         check(name, fn)
 finally:

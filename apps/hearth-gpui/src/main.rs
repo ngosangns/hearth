@@ -34,12 +34,11 @@ use controls::{
 };
 use ely_gpui_component::data_display::{Badge, Tone as BadgeTone};
 use ely_gpui_component::feedback::{ToastViewport, Toaster};
-use ely_gpui_component::forms::Switch;
+use ely_gpui_component::forms::{Choice, Combobox, Switch, TextInput};
 use ely_gpui_component::layout::{ScrollArea, Scrollbar};
 use ely_gpui_component::menus::{ContextMenu, Menu, MenuItem};
 use ely_gpui_component::motion::Spinner;
 use ely_gpui_component::navigation::{Command, CommandPalette};
-use ely_gpui_component::overlays::ConfirmDialog;
 use ely_gpui_component::primitives::{Icon, Severity, Tooltip};
 use ely_gpui_component::settings::{SettingsRow, SettingsSection};
 use ely_gpui_component::shell::{UpdateBanner, UpdateState};
@@ -80,8 +79,14 @@ enum Pending {
     StartShared(String),
     StopShared(String),
     RestartShared(String),
-    RemoveShared { id: String, force: bool },
+    RemoveShared {
+        id: String,
+        force: bool,
+    },
     InstallUpdate,
+    /// The Dev socket's sample confirmation. It does nothing.
+    #[cfg(feature = "devtools")]
+    Sample,
 }
 
 /// One confirmation. It carries the action that runs when the confirm button is chosen.
@@ -421,7 +426,6 @@ struct HearthWindow {
     /// Invalidation that arrived while a root's read was in flight.
     board_dirty: HashSet<String>,
     log_char_w: f32,
-    view_h: f32,
     catalog_stamps: CatalogStamps,
     pending: Option<Pending>,
     /// Confirmations waiting behind the one on screen.
@@ -433,6 +437,8 @@ struct HearthWindow {
     answered: Option<Pending>,
     toaster: Entity<Toaster>,
     palette_open: bool,
+    /// The palette's field while a narrow window shows it as a combobox.
+    palette_field: Option<Entity<TextInput>>,
     update_dismissed: bool,
     _keys: Subscription,
     note: String,
@@ -524,7 +530,6 @@ impl HearthWindow {
             board_loading: HashSet::new(),
             board_dirty: HashSet::new(),
             log_char_w: 0.,
-            view_h: 752.,
             catalog_stamps: CatalogStamps::default(),
             pending: None,
             dialogs: VecDeque::new(),
@@ -532,6 +537,7 @@ impl HearthWindow {
             answered: None,
             toaster: cx.new(|_| Toaster::default()),
             palette_open: false,
+            palette_field: None,
             update_dismissed: false,
             _keys: cx.observe_keystrokes(|this, event, _, cx| {
                 let keys = &event.keystroke;
@@ -660,22 +666,19 @@ impl HearthWindow {
         let request = self.dialog.as_ref()?;
         let entity = cx.entity();
         let closer = entity.clone();
-        let mut dialog = ConfirmDialog::new(
+        Some(ns_ui::confirm_dialog(
             "hearth-confirm",
             request.title.clone(),
             request.message.clone(),
+            request.confirm.clone(),
+            request.destructive,
             move |_, cx| {
                 closer.update(cx, |this, cx| this.dismiss_dialog(cx));
             },
-        )
-        .confirm(request.confirm.clone())
-        .on_confirm(move |_, cx| {
-            entity.update(cx, |this, cx| this.accept_dialog(cx));
-        });
-        if request.destructive {
-            dialog = dialog.destructive();
-        }
-        Some(dialog.into_any_element())
+            move |_, cx| {
+                entity.update(cx, |this, cx| this.accept_dialog(cx));
+            },
+        ))
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -864,6 +867,8 @@ impl HearthWindow {
         // The status bar describes the pane on screen, not a stale message.
         self.note.clear();
         self.clear_log();
+        // Over the board in a narrow window, the dock would open on nothing.
+        ns_ui::hide_dock();
         match pane {
             Pane::Workspaces => {
                 self.sync_watches(cx);
@@ -896,6 +901,7 @@ impl HearthWindow {
         self.selected = Some(index);
         self.selected_service = None;
         self.clear_log();
+        ns_ui::hide_dock();
         // The same row is a refresh. A different folder must not keep the old
         // board, but its cached one paints immediately; the reload below
         // replaces it with authoritative state.
@@ -1011,6 +1017,8 @@ impl HearthWindow {
             return;
         };
         match pending {
+            #[cfg(feature = "devtools")]
+            Pending::Sample => {}
             Pending::Trust => self.trust_and_start(cx),
             Pending::StopDaemon => self.run_daemon("stop", cx),
             Pending::RestartDaemon => self.run_daemon("restart", cx),
@@ -2055,7 +2063,7 @@ impl HearthWindow {
             .map(|(item, _)| item)
             .filter(|item| *item > 1.)
             .or_else(|| (bounds_h > 1.).then_some(bounds_h))
-            .unwrap_or_else(|| log_viewport(self));
+            .unwrap_or_else(|| self.log_view_bounds.get().size.height.as_f32());
         let estimated = lines as f32 * logview::ROW_H;
         // last_item_size is from the previous paint. After a page is prepended
         // it still describes the old line count, so prefer the current estimate
@@ -2606,7 +2614,6 @@ impl Render for HearthWindow {
     fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "devtools")]
         let _clock = perf::clock();
-        self.view_h = window.viewport_size().height.as_f32();
         self.fit_log(window);
         self.sync_log_scroll(cx);
         self.refresh_caches();
@@ -2660,7 +2667,7 @@ impl Render for HearthWindow {
             Some(shared_dock(self, cx).into_any_element())
         };
         let confirm = self.dialog_overlay(cx);
-        let palette = self.palette_overlay(cx);
+        let palette = self.palette_overlay(window, cx);
         let banner = self.update_banner(cx);
         let toasts = ToastViewport::new("hearth-toasts", &self.toaster);
         let chrome = chrome_busy(
@@ -2727,6 +2734,8 @@ impl Render for HearthWindow {
             .size_full()
             .flex()
             .flex_col()
+            // Ely's banner takes the text colour it is placed in.
+            .text_color(theme().text)
             .children(banner)
             .child(div().flex_1().min_h(px(0.)).child(chrome))
             .children(confirm)
@@ -2783,8 +2792,13 @@ impl HearthWindow {
     }
 
     /// ⌘K: every workspace command and every service, fuzzy-matched.
-    fn palette_overlay(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    fn palette_overlay(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         if !self.palette_open {
+            self.palette_field = None;
             return None;
         }
         let close = cx.entity();
@@ -2801,13 +2815,6 @@ impl HearthWindow {
             Command::new("act:shared", "Show shared services"),
         ];
         actions.sort_by(|a, b| a.label.cmp(&b.label));
-        let mut palette = CommandPalette::new("hearth-palette", move |_, cx| {
-            close.update(cx, |this, cx| {
-                this.palette_open = false;
-                cx.notify();
-            });
-        })
-        .group("Actions", actions);
         let mut services = Vec::new();
         for service in &self.services {
             if self.is_disabled(&service.id) {
@@ -2831,18 +2838,47 @@ impl HearthWindow {
                 format!("Show log of {}", service.id),
             ));
         }
-        if !services.is_empty() {
-            palette = palette.group("Services", services);
-        }
-        palette = palette.on_run(move |value, _, cx| {
+        let on_close = move |_: &mut gpui::Window, cx: &mut gpui::App| {
+            close.update(cx, |this, cx| {
+                this.palette_open = false;
+                cx.notify();
+            });
+        };
+        let on_run = move |value: &SharedString, _: &mut gpui::Window, cx: &mut gpui::App| {
             let value = value.to_string();
             run.update(cx, |this, cx| {
                 this.palette_open = false;
                 this.run_command(&value, cx);
                 cx.notify();
             });
-        });
-        Some(palette.into_any_element())
+        };
+        if ns_ui::viewport_width() < PALETTE_FITS {
+            // Ely's palette card has one width. A narrower window asks the same
+            // list through a combobox that takes the window's width.
+            let field = self.palette_field.get_or_insert_with(|| {
+                let field = cx.new(|cx| {
+                    TextInput::new(window, cx).placeholder("Type a command or a service")
+                });
+                let focus = gpui::Focusable::focus_handle(field.read(cx), cx);
+                // The dialog takes the focus while it draws for the first time.
+                window.on_next_frame(move |window, cx| window.focus(&focus, cx));
+                field
+            });
+            let rows = actions
+                .into_iter()
+                .chain(services)
+                .map(|command| Choice::new(command.value, command.label));
+            return Some(
+                ns_ui::dialog("hearth-palette", "Commands", None, PALETTE_FITS, on_close)
+                    .child(Combobox::new("hearth-palette-list", field, rows).on_change(on_run))
+                    .into_any_element(),
+            );
+        }
+        let mut palette = CommandPalette::new("hearth-palette", on_close).group("Actions", actions);
+        if !services.is_empty() {
+            palette = palette.group("Services", services);
+        }
+        Some(palette.on_run(on_run).into_any_element())
     }
 
     fn run_command(&mut self, value: &str, cx: &mut Context<Self>) {
@@ -3107,6 +3143,7 @@ fn workspace_body(
     );
     let selected_service = window.selected_service;
     let cache = &window.board_cache;
+    let stacked = services_stack(window);
     for section in &cache.sections {
         let title = section.title.clone();
         let folded = window.collapsed.contains(&title);
@@ -3257,35 +3294,29 @@ fn workspace_body(
             } else {
                 state_badge(shown)
             };
-            let hit = div()
-                .id(SharedString::from(format!("svc-hit-{index}")))
-                .h(px(30.))
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .child(
-                    div()
-                        .id(SharedString::from(format!("svc-name-{index}")))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(if failed {
-                            gpui::FontWeight::SEMIBOLD
-                        } else {
-                            gpui::FontWeight::NORMAL
-                        })
-                        .when(is_disabled, |name| name.text_color(theme.muted))
-                        .tooltip(Tooltip::text(id.clone()))
-                        .child(id.clone()),
-                )
-                .child(badge)
-                // The slot is always 12px, empty until this row is in flight.
-                .child(pending_mark(
-                    marked,
-                    SharedString::from(format!("svc-spin-{id}")),
-                ))
-                .child(actions);
+            let name = div()
+                .id(SharedString::from(format!("svc-name-{index}")))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(if failed {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .when(is_disabled, |name| name.text_color(theme.muted))
+                .tooltip(Tooltip::text(id.clone()))
+                .child(id.clone());
+            // The slot is always 12px, empty until this row is in flight.
+            let mark = pending_mark(marked, SharedString::from(format!("svc-spin-{id}")));
+            let hit = row_line(
+                SharedString::from(format!("svc-hit-{index}")),
+                30.,
+                stacked,
+                name,
+                vec![badge.into_any_element(), mark.into_any_element()],
+                actions,
+            );
             let mut row = div()
                 .id(SharedString::from(format!("svc-{index}")))
                 .w_full()
@@ -3456,10 +3487,60 @@ fn workspace_body(
 const PENDING_SLOT: f32 = 12.;
 /// Instance state word plus the reserved spinner. Fixed so a pending word does not move the actions.
 const INSTANCE_STATE_COL: f32 = 128.;
+/// Everything in a service row but its name: the pane's and the row's padding,
+/// the badge, the in-flight mark, two buttons and the gaps.
+const SERVICE_ROW_FIXED: f32 = 24. + 18. + controls::STATE_COL + 12. + ACTIONS_COL + 24.;
+/// The same for a shared instance, whose row has a dot and three buttons.
+const INSTANCE_ROW_FIXED: f32 = 24. + 18. + 16. + INSTANCE_STATE_COL + 92. + 16.;
+
+/// True when the longest name does not fit beside the row's other parts. Every
+/// row then takes a second line for its state, so the names stay readable and
+/// the rows of one list keep one shape. A name past 32 characters may truncate.
+fn row_stacks<'a>(width: f32, names: impl Iterator<Item = &'a str>, fixed: f32) -> bool {
+    let longest = names.map(|name| name.chars().count()).max().unwrap_or(0);
+    width < fixed + longest.min(32) as f32 * ROW_CHAR_W
+}
+
+fn services_stack(window: &HearthWindow) -> bool {
+    row_stacks(
+        ns_ui::body_width(),
+        window.services.iter().map(|service| service.id.as_str()),
+        SERVICE_ROW_FIXED,
+    )
+}
+
+/// Advance of one row character: ZedMono at the default 16px text size.
+const ROW_CHAR_W: f32 = 8.;
+
+/// The clickable line of a list row: name, state, actions. Stacked, the state
+/// moves under the name.
+fn row_line(
+    id: SharedString,
+    height: f32,
+    stacked: bool,
+    name: impl IntoElement,
+    state: Vec<gpui::AnyElement>,
+    actions: impl IntoElement,
+) -> gpui::Stateful<gpui::Div> {
+    let line = || div().w_full().flex().items_center().gap_2();
+    let hit = div().id(id).cursor_pointer();
+    if stacked {
+        hit.py_1()
+            .child(line().h(px(26.)).child(name).child(actions))
+            .child(line().h(px(22.)).children(state))
+    } else {
+        hit.child(
+            line()
+                .h(px(height))
+                .child(name)
+                .children(state)
+                .child(actions),
+        )
+    }
+}
 /// Daemon status row. The start button is absent while smp is up, and the height stays.
 const DAEMON_ROW_H: f32 = 32.;
 /// "Used by" header plus the scrolling attachment list, at its tallest.
-const SHARED_DETAIL_BLOCK: f32 = 260.;
 const DETAIL_LIST_MAX: f32 = 220.;
 
 fn row_spinner(id: SharedString) -> Spinner {
@@ -3807,11 +3888,19 @@ fn log_view(window: &HearthWindow, cx: &mut Context<HearthWindow>) -> impl IntoE
 /// reads the last prepaint. The canvas takes no hitbox, so it never steals a
 /// click from the element around it.
 fn bounds_probe(slot: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
-    canvas(move |bounds, _, _| slot.set(bounds), |_, _, _, _| {})
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            // The log wraps to this width, so a resize draws one more frame.
+            if slot.replace(bounds).size != bounds.size {
+                window.refresh();
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 fn log_char_advance(window: &gpui::Window) -> f32 {
@@ -4046,20 +4135,7 @@ fn log_list(window: &HearthWindow) -> impl IntoElement {
     })
     .track_scroll(&window.log_scroll)
     .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
-    .flex_1()
-    .h(px(log_viewport(window)))
-    .min_w(px(0.))
-    .min_h(px(0.))
-}
-
-/// Height of the log list. A selected instance keeps a details block above the
-/// log, so the list gives that block its max height back.
-fn log_viewport(window: &HearthWindow) -> f32 {
-    let mut height = window.view_h - 74.;
-    if window.pane == Pane::Shared && window.shared_pick.is_some() {
-        height -= SHARED_DETAIL_BLOCK;
-    }
-    height.max(120.)
+    .size_full()
 }
 
 /// Intro, shared daemon, then the three lists. Nothing in an action inserts a
@@ -4102,6 +4178,9 @@ fn shared_body(
     body
 }
 
+/// Window width that holds Ely's 600 palette card and a 16 margin.
+const PALETTE_FITS: f32 = 632.;
+
 /// One or two sentences, always in the same place.
 fn shared_intro() -> gpui::Div {
     let theme = theme();
@@ -4128,10 +4207,12 @@ fn shared_daemon_row(window: &HearthWindow, cx: &mut Context<HearthWindow>) -> g
         (theme.err, "Shared daemon not running")
     };
     let dot = if pending { theme.warn } else { dot };
-    let mut row = div()
-        .h(px(DAEMON_ROW_H))
+    let row = div()
+        .min_h(px(DAEMON_ROW_H))
         .px_2()
+        .py_1()
         .flex()
+        .flex_wrap()
         .items_center()
         .gap_2()
         .border_b_1()
@@ -4140,15 +4221,18 @@ fn shared_daemon_row(window: &HearthWindow, cx: &mut Context<HearthWindow>) -> g
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                // The label keeps its line; the buttons wrap under it.
+                .min_w(px(160.))
                 .truncate()
                 .text_xs()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(label),
         )
         .child(pending_mark(pending, "smp-spin".into()));
+    // One block, so a narrow pane moves both buttons under the label together.
+    let mut buttons = div().flex().flex_wrap().gap_2();
     if !window.smp_up {
-        row = row.child(
+        buttons = buttons.child(
             shared_button(
                 "shared-ensure",
                 "play",
@@ -4161,20 +4245,22 @@ fn shared_daemon_row(window: &HearthWindow, cx: &mut Context<HearthWindow>) -> g
         );
     }
     row.child(
-        shared_button(
-            "shared-refresh",
-            "refresh",
-            "Refresh",
-            "Read the shared registry again.",
-            Weight::Quiet,
-            cx.listener(|this, _, _, cx| {
-                if this.dialog_open() || this.busy {
-                    return;
-                }
-                this.load_shared(cx);
-            }),
-        )
-        .when(refresh_dim, |button| button.opacity(0.4)),
+        buttons.child(
+            shared_button(
+                "shared-refresh",
+                "refresh",
+                "Refresh",
+                "Read the shared registry again.",
+                Weight::Quiet,
+                cx.listener(|this, _, _, cx| {
+                    if this.dialog_open() || this.busy {
+                        return;
+                    }
+                    this.load_shared(cx);
+                }),
+            )
+            .when(refresh_dim, |button| button.opacity(0.4)),
+        ),
     )
 }
 
@@ -4378,13 +4464,17 @@ fn instance_row(
     }
 
     let spin_id = SharedString::from(format!("inst-spin-{id}"));
-    let hit = div()
-        .id(SharedString::from(format!("inst-hit-{index}")))
-        .h(px(28.))
+    let stacked = row_stacks(
+        ns_ui::body_width(),
+        window.instances.iter().map(|instance| instance.id.as_str()),
+        INSTANCE_ROW_FIXED,
+    );
+    let name = div()
+        .flex_1()
+        .min_w_0()
         .flex()
         .items_center()
         .gap_2()
-        .cursor_pointer()
         .child(div().w(px(8.)).h(px(8.)).flex_none().rounded_sm().bg(color))
         .child(
             div()
@@ -4394,33 +4484,38 @@ fn instance_row(
                 .truncate()
                 .tooltip(Tooltip::text(id.clone()))
                 .child(id),
-        )
+        );
+    let state = div()
+        .w(px(INSTANCE_STATE_COL))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1()
+        .overflow_hidden()
         .child(
             div()
-                .w(px(INSTANCE_STATE_COL))
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap_1()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(color)
-                        .child(state_label),
-                )
-                .child(pending_mark(marked, spin_id)),
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(color)
+                .child(state_label),
         )
-        .child(actions)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.shared_pick = Some(index);
-            this.recipe_pick = None;
-            this.open_shared_log(cx);
-            ns_ui::show_dock();
-        }));
+        .child(pending_mark(marked, spin_id));
+    let hit = row_line(
+        SharedString::from(format!("inst-hit-{index}")),
+        28.,
+        stacked,
+        name,
+        vec![state.into_any_element()],
+        actions.flex_none(),
+    )
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.shared_pick = Some(index);
+        this.recipe_pick = None;
+        this.open_shared_log(cx);
+        ns_ui::show_dock();
+    }));
 
     let mut column = div()
         .id(SharedString::from(format!("inst-{index}")))
@@ -4519,28 +4614,33 @@ fn recipe_group(
             "Install"
         };
         let install_tip = entry.install_tip.clone();
-        let mut actions = div().flex().items_center().gap_1().child(shared_button(
-            SharedString::from(format!("recipe-install-{index}")),
-            "download",
-            install_label,
-            install_tip,
-            Weight::Accent,
-            cx.listener(move |this, _, _, cx| {
-                if this.shared_target_locked(&install_id) {
-                    return;
-                }
-                let label = install_id.clone();
-                this.ask_for(
-                    &format!("Install {label}?"),
-                    "This can start the shared daemon, then install the recipe.",
-                    "Install",
-                    "download",
-                    false,
-                    Pending::InstallShared(label),
-                    cx,
-                );
-            }),
-        ));
+        let mut actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .child(shared_button(
+                SharedString::from(format!("recipe-install-{index}")),
+                "download",
+                install_label,
+                install_tip,
+                Weight::Accent,
+                cx.listener(move |this, _, _, cx| {
+                    if this.shared_target_locked(&install_id) {
+                        return;
+                    }
+                    let label = install_id.clone();
+                    this.ask_for(
+                        &format!("Install {label}?"),
+                        "This can start the shared daemon, then install the recipe.",
+                        "Install",
+                        "download",
+                        false,
+                        Pending::InstallShared(label),
+                        cx,
+                    );
+                }),
+            ));
         actions = actions.child(shared_button(
             SharedString::from(format!("recipe-copy-{index}")),
             "copy",
@@ -4558,10 +4658,11 @@ fn recipe_group(
         row = row.child(
             div()
                 .flex()
-                .flex_none()
+                .flex_wrap()
+                .max_w_full()
                 .items_center()
                 .gap_1()
-                .h(px(28.))
+                .min_h(px(28.))
                 .child(
                     div()
                         .px_1p5()
@@ -4577,14 +4678,9 @@ fn recipe_group(
                         })
                         .child(entry.version.clone()),
                 )
-                .child(
-                    div()
-                        .w(px(68.))
-                        .flex_none()
-                        .text_xs()
-                        .text_color(theme.ok)
-                        .child(if entry.installed { "installed" } else { "" }),
-                )
+                .when(entry.installed, |line| {
+                    line.child(div().text_xs().text_color(theme.ok).child("installed"))
+                })
                 .child(pending_mark(
                     pending,
                     SharedString::from(format!("recipe-spin-{index}")),
@@ -4679,20 +4775,27 @@ fn attachment_row(
     let path = ns_ui::display_path(&attachment.root);
     let root = attachment.root.clone();
     let known = find_workspace(&window.workspaces, &attachment.root).is_some();
-    let mut head = div().flex().items_center().gap_2().min_h(px(24.)).child(
-        div()
-            .flex_none()
-            .text_xs()
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .child(name),
-    );
+    let mut head = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x_2()
+        .min_h(px(24.))
+        .child(
+            div()
+                .max_w_full()
+                .truncate()
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(name),
+        );
     head = head.child(
         div()
             .id(SharedString::from(format!(
                 "att-path-{instance_index}-{att_index}"
             )))
             .flex_1()
-            .min_w_0()
+            .min_w(px(120.))
             .truncate()
             .text_xs()
             .text_color(theme.muted)
@@ -6244,6 +6347,8 @@ const DEV_COMMANDS: &[&str] = &[
     "pane",
     "hover",
     "nav",
+    "panel",
+    "overlay",
     "state",
     "perf",
 ];
@@ -6262,6 +6367,9 @@ struct HearthDevState<'a> {
     log_rows: usize,
     log_lines: usize,
     log_cols: usize,
+    body_width: f32,
+    rows_stacked: bool,
+    log_bottom: f32,
     screen: &'a str,
     selection: Option<HearthSelection<'a>>,
     busy: bool,
@@ -6282,6 +6390,9 @@ fn hearth_state_value(state: &HearthDevState<'_>) -> serde_json::Value {
         "logRows": state.log_rows,
         "logLines": state.log_lines,
         "logCols": state.log_cols,
+        "bodyWidth": state.body_width,
+        "rowsStacked": state.rows_stacked,
+        "logBottom": state.log_bottom,
         "screen": state.screen,
         "selection": selection,
         "busy": state.busy,
@@ -6297,7 +6408,10 @@ fn hearth_state_schema() -> serde_json::Value {
             "services": {"type": "integer", "minimum": 0},
             "logRows": {"type": "integer", "minimum": 0},
             "logLines": {"type": "integer", "minimum": 0},
-            "logCols": {"type": "integer", "minimum": 0}
+            "logCols": {"type": "integer", "minimum": 0},
+            "bodyWidth": {"type": "number", "description": "Width of the board column, as drawn."},
+            "rowsStacked": {"type": "boolean", "description": "Service rows show their state on a second line."},
+            "logBottom": {"type": "number", "description": "Lower edge of the log list in window points."}
         }),
         &[
             "workspace",
@@ -6306,6 +6420,9 @@ fn hearth_state_schema() -> serde_json::Value {
             "logRows",
             "logLines",
             "logCols",
+            "bodyWidth",
+            "rowsStacked",
+            "logBottom",
         ],
     )
 }
@@ -6361,6 +6478,23 @@ fn dev_commands() -> Vec<ns_ui::DevCommand> {
             "Row index. Omit it to clear the hover.",
         ),
         ns_ui::DevCommand::new("nav", "Show the navigation column.", true),
+        ns_ui::DevCommand::new("panel", "Open or close the settings column.", true).arg(
+            "name",
+            "string",
+            true,
+            "\"settings\" or \"none\".",
+        ),
+        ns_ui::DevCommand::new(
+            "overlay",
+            "Show an overlay with sample text, to check its layout.",
+            true,
+        )
+        .arg(
+            "name",
+            "string",
+            true,
+            "\"confirm\", \"palette\", \"toast\", \"update\" or \"none\".",
+        ),
         ns_ui::DevCommand::new("state", "Read the window.", false),
         ns_ui::DevCommand::new(
             "perf",
@@ -6408,6 +6542,7 @@ impl ns_ui::DevControl for HearthWindow {
                     return Err(format!("no workspace {index}"));
                 }
                 self.select_workspace(index, cx);
+                ns_ui::show_detail();
                 Ok(serde_json::json!({ "selected": index }))
             }
             "service" => {
@@ -6483,6 +6618,52 @@ impl ns_ui::DevControl for HearthWindow {
                 cx.notify();
                 Ok(serde_json::json!({ "pane": "nav" }))
             }
+            "panel" => {
+                self.settings_open = match args.get("name").and_then(serde_json::Value::as_str) {
+                    Some("settings") => true,
+                    Some("none") => false,
+                    _ => return Err("panel needs name=settings|none".into()),
+                };
+                cx.notify();
+                Ok(serde_json::json!({ "panel": args.get("name") }))
+            }
+            // Layout checks only: the confirmation carries no action.
+            "overlay" => {
+                match args.get("name").and_then(serde_json::Value::as_str) {
+                    Some("confirm") => self.ask_for(
+                        "Restart the shared daemon?",
+                        "Instances keep running. Other workspaces are attached to it: \
+                         engreel-learning-platform-monorepo, viclass.",
+                        "Restart",
+                        "restart",
+                        true,
+                        Pending::Sample,
+                        cx,
+                    ),
+                    Some("palette") => self.palette_open = true,
+                    Some("toast") => self.warning(
+                        "Could not start realtime-notification-dispatcher: port 8080 is held.",
+                        cx,
+                    ),
+                    Some("update") => {
+                        self.update = Some(parse_update(
+                            r#"{"current":"0.0.1","latest":"0.0.2","updateAvailable":true}"#,
+                        ));
+                        self.update_dismissed = false;
+                    }
+                    Some("none") => {
+                        self.dialog = None;
+                        self.dialogs.clear();
+                        self.palette_open = false;
+                        self.update = None;
+                    }
+                    _ => {
+                        return Err("overlay needs name=confirm|palette|toast|update|none".into());
+                    }
+                }
+                cx.notify();
+                Ok(serde_json::json!({ "overlay": args.get("name") }))
+            }
             "state" => {
                 let workspace = self.root();
                 let screen = if self.pane == Pane::Workspaces {
@@ -6507,6 +6688,9 @@ impl ns_ui::DevControl for HearthWindow {
                     log_rows: self.log_rows.len(),
                     log_lines: self.log_lines.len(),
                     log_cols: self.log_cols,
+                    body_width: ns_ui::body_width(),
+                    rows_stacked: services_stack(self),
+                    log_bottom: self.log_view_bounds.get().bottom().as_f32(),
                     screen,
                     selection,
                     busy,
@@ -6584,6 +6768,9 @@ mod dev_contract_tests {
                 log_rows: 2,
                 log_lines: 4,
                 log_cols: 100,
+                body_width: 640.,
+                rows_stacked: false,
+                log_bottom: 600.,
                 screen: "workspaces",
                 selection: Some(HearthSelection {
                     index: 1,
@@ -6614,6 +6801,9 @@ mod dev_contract_tests {
                 log_rows: 0,
                 log_lines: 0,
                 log_cols: 80,
+                body_width: 640.,
+                rows_stacked: false,
+                log_bottom: 600.,
                 screen: "shared",
                 selection: None,
                 busy: false,
@@ -7620,5 +7810,36 @@ mod live_services_tests {
         assert!(live_services(false, error).is_none());
         let rows = r#"{"services":[{"serviceId":"web","actualState":"ready"}]}"#;
         assert_eq!(live_services(true, rows).map(|rows| rows.len()), Some(1));
+    }
+}
+
+#[cfg(test)]
+mod row_shape_tests {
+    use super::{INSTANCE_ROW_FIXED, ROW_CHAR_W, SERVICE_ROW_FIXED, row_stacks};
+
+    #[test]
+    fn a_row_stacks_before_its_name_is_cut() {
+        let names = ["web", "notification-delivery-worker"];
+        for fixed in [SERVICE_ROW_FIXED, INSTANCE_ROW_FIXED] {
+            let fits = fixed + 28. * ROW_CHAR_W;
+            assert!(row_stacks(fits - 1., names.into_iter(), fixed));
+            assert!(!row_stacks(fits, names.into_iter(), fixed));
+        }
+        // The narrowest pane keeps short names on one line.
+        assert!(!row_stacks(
+            280.,
+            ["web", "db"].into_iter(),
+            SERVICE_ROW_FIXED
+        ));
+    }
+
+    #[test]
+    fn one_very_long_name_does_not_stack_a_wide_board() {
+        let long = "a".repeat(200);
+        assert!(!row_stacks(
+            520.,
+            [long.as_str()].into_iter(),
+            SERVICE_ROW_FIXED
+        ));
     }
 }
