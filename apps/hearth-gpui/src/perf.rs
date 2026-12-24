@@ -1,19 +1,16 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext as _, Context, ScrollStrategy, UniformListScrollHandle};
+use gpui::{AppContext as _, Context};
 use serde_json::{Value, json};
 
-use crate::{HearthWindow, Pane, logbuf, logview};
+use crate::{HearthWindow, Pane};
 
-const LOG_LINES: usize = 50_000;
 const SCENARIOS: &[&str] = &[
     "idle-overview",
     "workspace-open",
     "service-select",
-    "log-scroll",
     "fold-toggle",
     "shared-settings",
 ];
@@ -137,17 +134,9 @@ struct Saved {
     shared_pick: Option<usize>,
     recipe_pick: Option<usize>,
     settings_open: bool,
+    show_log: bool,
     palette_open: bool,
     collapsed: HashSet<String>,
-    log_lines: Rc<Vec<String>>,
-    log_paints: Rc<Vec<Vec<logbuf::LogPaint>>>,
-    log_rows: Rc<logview::Rows>,
-    log_levels: Rc<Vec<logview::LineLevel>>,
-    log_cols: usize,
-    log_scroll: UniformListScrollHandle,
-    log_follow: bool,
-    log_sel: Option<logbuf::LogSelection>,
-    log_selecting: bool,
     log_service: String,
     log_shared: bool,
 }
@@ -161,17 +150,9 @@ impl Saved {
             shared_pick: window.shared_pick,
             recipe_pick: window.recipe_pick,
             settings_open: window.settings_open,
+            show_log: window.show_log,
             palette_open: window.palette_open,
             collapsed: std::mem::take(&mut window.collapsed),
-            log_lines: std::mem::replace(&mut window.log_lines, Rc::new(Vec::new())),
-            log_paints: std::mem::replace(&mut window.log_paints, Rc::new(Vec::new())),
-            log_rows: window.log_rows.clone(),
-            log_levels: window.log_levels.clone(),
-            log_cols: window.log_cols,
-            log_scroll: std::mem::replace(&mut window.log_scroll, UniformListScrollHandle::new()),
-            log_follow: window.log_follow,
-            log_sel: window.log_sel.take(),
-            log_selecting: window.log_selecting,
             log_service: std::mem::take(&mut window.log_service),
             log_shared: window.log_shared,
         }
@@ -184,17 +165,9 @@ impl Saved {
         window.shared_pick = self.shared_pick;
         window.recipe_pick = self.recipe_pick;
         window.settings_open = self.settings_open;
+        window.show_log = self.show_log;
         window.palette_open = self.palette_open;
         window.collapsed = self.collapsed;
-        window.log_lines = self.log_lines;
-        window.log_paints = self.log_paints;
-        window.log_rows = self.log_rows;
-        window.log_levels = self.log_levels;
-        window.log_cols = self.log_cols;
-        window.log_scroll = self.log_scroll;
-        window.log_follow = self.log_follow;
-        window.log_sel = self.log_sel;
-        window.log_selecting = self.log_selecting;
         window.log_service = self.log_service;
         window.log_shared = self.log_shared;
     }
@@ -202,23 +175,9 @@ impl Saved {
 
 fn prepare(window: &mut HearthWindow) -> (Saved, Value, Vec<String>) {
     let saved = Saved::take(window);
-    let synthetic = saved.log_lines.len() < LOG_LINES;
-    if synthetic {
-        window.log_lines = Rc::new(
-            (0..LOG_LINES)
-                .map(|line| format!("2026-10-25T12:00:00Z INFO service request={line:06} completed status=200 elapsed=12ms worker=baseline"))
-                .collect(),
-        );
-        window.log_paints = Rc::new(vec![Vec::new(); LOG_LINES]);
-    } else {
-        window.log_lines = saved.log_lines.clone();
-        window.log_paints = saved.log_paints.clone();
-    }
-    window.rebuild_log_rows();
-    window.log_selecting = false;
-    window.log_follow = false;
     window.palette_open = false;
     window.settings_open = false;
+    window.show_log = false;
     let ids: Vec<String> = window
         .services
         .iter()
@@ -245,12 +204,9 @@ fn prepare(window: &mut HearthWindow) -> (Saved, Value, Vec<String>) {
         "urls": window.urls.len(),
         "instances": window.instances.len(),
         "recipes": window.recipes.len(),
-        "loaded_log_lines": saved.log_lines.len(),
-        "log_lines": window.log_lines.len(),
-        "log_bytes": window.log_lines.iter().map(String::len).sum::<usize>(),
-        "log_source": if synthetic { "synthetic-50k" } else { "loaded" },
+        "loaded_log_lines": window.log.lines(),
         "workspace_board": "loaded board reused across workspace selections; no reloads",
-        "service_logs": "one in-memory buffer reused across service selections",
+        "service_logs": "the loaded log stays in the log view",
         "viewport_width": ns_ui::viewport_width(),
     });
     (saved, data, titles)
@@ -277,23 +233,10 @@ fn step(
     match name {
         "idle-overview" => {}
         "workspace-open" => window.selected = Some(frame % window.workspaces.len()),
-        "service-select" | "log-scroll" => {
-            let index = if name == "service-select" {
-                frame % window.services.len()
-            } else {
-                0
-            };
+        "service-select" => {
+            let index = frame % window.services.len();
             window.selected_service = Some(index);
             window.log_service = window.services[index].id.clone();
-            let row = if name == "log-scroll" {
-                frame * 200 % window.log_rows.len().max(1)
-            } else {
-                window.log_rows.len().saturating_sub(1)
-            };
-            window.log_follow = name == "service-select";
-            window
-                .log_scroll
-                .scroll_to_item_strict(row, ScrollStrategy::Top);
         }
         "fold-toggle" => {
             if let Some(group) = groups.get((frame / 2) % groups.len().max(1))

@@ -271,11 +271,11 @@ confirmation. `task dev:install` builds the Dev app from `apps/hearth-gpui` into
 
 ![Service list and log pane for a demo project](docs/screenshots/hearth-1440.png)
 
-The window at 1440x900 with a throwaway demo project (`/tmp/hearth-demo/acme-shop`) as its only workspace: the sidebar's Workspaces tab (Shared is the other tab), the Daemon row with its round status badge (hover it for the state and daemon note), three started services grouped by `group:`, and the `api` log open.
+The window at 1440x900 with a throwaway demo project as its only workspace: the sidebar's Workspaces tab (Shared is the other tab), the Daemon row with its status tag (hover it for the state and daemon note), services grouped by `group:`, and a long log open.
 
-![Log view at 390 px wide](docs/screenshots/hearth-390-log.png)
+![Log view at 640 px wide](docs/screenshots/hearth-640-log.png)
 
-The same demo project at 390 px: the log pane takes the full width.
+The same project at 640×480, the smallest size: the log takes the list's place until Back.
 
 ## Build and test
 
