@@ -207,7 +207,8 @@ Commands that need a catalog read `hearth.yaml` / `.yml` / `.json` from the root
 | `manager status\|stop\|reload [--json] [--yes]` | daemon lifecycle. `reload` re-reads the catalog. `stop` needs `--yes` off a TTY. `--reveal` and `--mask` are usage errors |
 | `daemon --root <path>` / `smp` | run the project daemon / the machine-global shared-services daemon in the foreground (clients spawn them) |
 | `shared ensure [--json] [--mask] [--reveal]` | find or start smp and print its connection. The bearer token is masked unless `--reveal`. A client that needs the token for direct HTTP+SSE must pass `--reveal`. `--mask` is accepted and changes nothing. Together with `--reveal` it is a usage error |
-| `shared list [--json] [--mask] [--reveal]` | remote shared-service recipes. Secrets are masked unless `--reveal`. `--mask` is accepted and changes nothing. Together with `--reveal` it is a usage error |
+| `shared list [--json] [--mask] [--reveal]` | recipes from the local catalog `~/.hearth/shared/catalog.json` (missing starter files are written first). Secrets are masked unless `--reveal`. `--mask` is accepted and changes nothing. Together with `--reveal` it is a usage error |
+| `shared catalog path\|init\|validate\|get\|set\|remove` | create and edit that catalog file. `get` masks secrets unless `--reveal`. Replacing a recipe, and `remove`, need `--yes` off a TTY. `init` does not overwrite an existing file (exit 8) |
 | `shared installed\|status [--json] [--mask] [--reveal]` | installed instances and live smp status, sorted by name then version. Secrets are masked unless `--reveal`. `--mask` is accepted and changes nothing. Together with `--reveal` it is a usage error |
 | `shared connection <service\|name@version> [--json] [--reveal]` | this project's connection. Secrets are masked unless `--reveal` |
 | `shared install\|start\|stop <name@ver>` | manage a shared instance |

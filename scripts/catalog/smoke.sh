@@ -41,11 +41,11 @@ for name, family in doc["services"].items():
         # SharedArtifact::validate rejects an artifact that sets both url and script.
         art.pop("script", None)
         art.pop("scriptArgs", None)
-out = pathlib.Path(os.environ["HOME"]) / "catalog.json"
+out = pathlib.Path(os.environ["HOME"]) / ".hearth" / "shared" / "catalog.json"
+out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(doc))
 print(out)
 PY
-export HEARTH_SHARED_CATALOG_URL="file://${HOME_DIR}/catalog.json"
 
 ids=(
   "redis@${REDIS_VERSION}"
@@ -59,7 +59,7 @@ cleanup() {
   local id
   for id in "${ids[@]}"; do
     "$HEARTH" --root "$PROJECT" shared stop "$id" >/dev/null 2>&1 || true
-    "$HEARTH" --root "$PROJECT" shared remove "$id" >/dev/null 2>&1 || true
+    "$HEARTH" --root "$PROJECT" shared remove "$id" --force --yes >/dev/null 2>&1 || true
   done
   local meta="$HOME_DIR/.hearth/shared/runtime-v1/manager.lock/metadata.json"
   if [[ -f "$meta" ]]; then
@@ -74,8 +74,15 @@ cd "$PROJECT"
 attach() {
   local id="$1"
   echo "== attach $id"
-  "$HEARTH" --root "$PROJECT" shared attach "$id" --json | tee "$HOME_DIR/${id//@/_}.json"
-  "$HEARTH" --root "$PROJECT" shared probe "$id"
+  "$HEARTH" --root "$PROJECT" shared attach --json "$id" | tee "$HOME_DIR/${id//@/_}.json"
+  # attach can return a moment before the readiness check first passes
+  local try
+  for try in $(seq 1 50); do
+    "$HEARTH" --root "$PROJECT" shared probe "$id" && return 0
+    sleep 0.2
+  done
+  echo "$id never became ready" >&2
+  return 1
 }
 
 attach "redis@${REDIS_VERSION}"
@@ -85,6 +92,11 @@ REDIS_PORT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["p
 attach "nginx@${NGINX_VERSION}"
 NGINX_URL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["attachment"]["connection"]["url"])' "$HOME_DIR/nginx_${NGINX_VERSION}.json")"
 curl -fsS "http://127.0.0.1:$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$HOME_DIR/nginx_${NGINX_VERSION}.json")/health" | grep -q ok
+# provision reloads nginx, and the old workers answer until the reload lands
+for try in $(seq 1 50); do
+  if curl -fs "$NGINX_URL" | grep -q "hearth nginx"; then break; fi
+  sleep 0.2
+done
 curl -fsS "$NGINX_URL" | grep -q "hearth nginx"
 
 attach "minio@${MINIO_VERSION}"

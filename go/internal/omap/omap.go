@@ -42,6 +42,22 @@ func (o *OMap) Contains(key string) bool {
 	return ok
 }
 
+// Delete removes key. Keys() order of the remaining entries is unchanged.
+func (o *OMap) Delete(key string) bool {
+	if _, ok := o.m[key]; !ok {
+		return false
+	}
+	delete(o.m, key)
+	next := o.keys[:0]
+	for _, k := range o.keys {
+		if k != key {
+			next = append(next, k)
+		}
+	}
+	o.keys = next
+	return true
+}
+
 // Each yields (key, value) in document order.
 func (o *OMap) Each(fn func(string, any)) {
 	for _, k := range o.keys {

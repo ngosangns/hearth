@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Changed:** the shared-service catalogue is now your own file, `~/.hearth/shared/catalog.json`. Nothing is fetched from GitHub. `HEARTH_SHARED_CATALOG_URL` and `catalog-url` are no longer read; `HEARTH_SHARED_CATALOG` takes a file path. A file the old version cached there is used as it is.
+- The binary ships a starter catalogue with its packaging scripts and writes whatever is missing under `~/.hearth/shared/`: both on a new machine, only the scripts on an upgraded one. An existing file is never overwritten or merged into, so recipes added by later releases do not appear in an existing catalogue (`docs/shared-services.md`).
+- `hearth shared catalog path|init|validate|get|set|remove` creates and edits that file.
+- The window's Shared pane lists instances and recipes in the sidebar and shows the selected one. Services keep their catalog order instead of being re-sorted by state.
 - Fixed: stop could not interrupt a `readiness: exit` job or a preparation command, and a running adopted job blocked reconcile.
 - Fixed: a failed stop left the row `stopping`; a stop or restart could signal a sibling service, a disabled service's enabled twin, an unrelated process in a shared process group, or another HOME's `smp`; a child forked during a stop could survive it.
 - Fixed: a retried `requestId` could run twice, operations on one service could run out of order, a reload could leave a removed service running, a daemon crash could leave a row in flight or a runtime directory unclaimable, and an unreadable `state.json` could be overwritten.

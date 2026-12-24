@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Remote shared-service recipes for agents. The CLI masks secrets unless --reveal.
+# Local shared-service recipes for agents. The CLI masks secrets unless --reveal.
 # --mask is accepted by the CLI and changes nothing; this script drops it.
 # Never pass --reveal unless the user asked for the value.
 set -euo pipefail

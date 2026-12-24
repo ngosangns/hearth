@@ -37,8 +37,28 @@ func sharedSandbox(t *testing.T, config string) *sandbox {
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "catalog.json"), []byte(fmt.Sprintf(recipe, shared.SharedArtifactPlatform, strings.Repeat("0", 64))), 0o644)
 	os.WriteFile(filepath.Join(dir, "pack.sh"), []byte(packScript), 0o755)
-	s.env = append(s.env, "HEARTH_SHARED_CATALOG_URL=file://"+filepath.Join(dir, "catalog.json"))
+	s.env = append(s.env, "HEARTH_SHARED_CATALOG="+filepath.Join(dir, "catalog.json"))
 	return s
+}
+
+// A machine with no catalog gets the shipped one; what the user removes stays
+// removed.
+func TestSharedStarterCatalog(t *testing.T) {
+	s := newSandbox(t, "")
+	s.ok("shared list", "redis", "nginx")
+	s.ok("shared catalog validate")
+	script := filepath.Join(s.home, ".hearth", "shared", "scripts", "catalog", "pack.sh")
+	if _, err := os.Stat(script); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(script)
+	s.ok("shared catalog remove redis@8.2.10 --yes")
+	if out := s.ok("shared list", "nginx").all; strings.Contains(out, "redis") {
+		t.Fatalf("removed recipe came back: %s", out)
+	}
+	if _, err := os.Stat(script); err != nil {
+		t.Fatalf("missing script was not restored: %v", err)
+	}
 }
 
 func TestSharedCommands(t *testing.T) {

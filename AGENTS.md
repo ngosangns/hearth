@@ -356,14 +356,23 @@ restarter is still alive while it waits), and an HTTP shutdown logs `shutdown re
 - Install = tarball + sha256 into `installs/<name>/<version>` (atomic rename; `.hearth-installed`
   marker last); the catalog artifact is a `url` (download the archive) or a `script` (run it to
   write one). **sha256 is verified only for `url`** — script output is never byte-reproducible, so
-  the script is the trust boundary. Recipe snapshots live in `registry.json`, so installed
-  instances survive upstream removal from `catalog.json` (the repo-root file the pinned
-  `SHARED_CATALOG_URL` serves; `HEARTH_SHARED_CATALOG_URL` overrides it for dev/tests, `file://`
-  works for both). URL order: env → `~/.hearth/shared/catalog-url` → pinned — the file exists
-  because a daemon outside a login shell does not inherit the env var. `internal/shared/remote.go`
-  embeds the same `catalog.json` (`//go:embed`; `write-catalog.py` writes both copies,
-  `remote_test.go` fails on drift) as the final fallback: a stale cache is topped up with any
-  embedded recipe it lacks (`loadCached` → `mergeMissingRecipes`).
+  the script is the trust boundary. Recipe snapshots live in `registry.json`, so an installed
+  instance keeps the recipe it was registered with after `catalog.json` changes. The live catalog
+  is the local file `~/.hearth/shared/catalog.json`. `HEARTH_SHARED_CATALOG`, when set, is a
+  filesystem path for that process. `shared list` and smp read that file and do not fetch or
+  rewrite it (a missing one is seeded, below). `hearth shared catalog` (`path`, `init`, `validate`, `get`, `set`, `remove`) edits
+  it; `init` refuses an existing file, and replacing or removing a recipe needs `--yes` off a TTY.
+  `scripts/catalog.sh` calls that command and does not pass `--root`. A URL (`http://`, `https://`,
+  `file://`) is rejected, and `catalog-url` is not read.
+  There is no merge of recipes the file does not list. A relative `script`
+  resolves beside that file (`CatalogURL` is `file://` plus the absolute path). The binary embeds
+  `go/internal/shared/starter/`, a copy of `catalog.json` + `scripts/catalog/` that
+  `task catalog:write` regenerates (`starter_test.go` fails on drift, so edit the originals and
+  copy). `SeedStarterCatalog` writes only missing files (smp start, `shared list`, `shared catalog`
+  except `path`/`init`), never when `HEARTH_SHARED_CATALOG` is set.
+  Every catalog write goes through `editCatalog` (flock on `catalog.json.lock`) and `replaceFile`
+  (temp + fsync + rename). The ordered parser reads one JSON value, so check `json.Valid` before
+  rewriting a user's file.
 - Shared MongoDB runs `--replSet rs0` (consumers use transactions — e.g. engreel's
   `WithTransaction`) and `--wiredTigerCacheSizeGB 0.25`; its `provision` payload initiates rs0
   idempotently then writes the project-db marker, which is why the recipe needs the repacked
@@ -412,8 +421,9 @@ restarter is still alive while it waits), and an HTTP shutdown logs `shutdown re
   workspaces. Instance stop/restart/remove takes the singleton down for every attachment; a project
   stop/restart only detaches this workspace. The attachment list is `registry.json`; if unreadable
   the confirm says so and confirming anyway is an explicit override.
-- The shared view reads recipes from the remote catalog and instances from a live smp or the local
-  registry; it never spawns smp just to draw. Install uses an unbounded request timeout.
+- The shared view reads recipes from the local catalog (`hearth shared list`) and instances from a
+  live smp or the local registry; it never spawns smp just to draw. Install uses an unbounded
+  request timeout. `shared list` does not fetch or rewrite an existing `~/.hearth/shared/catalog.json`.
 - A `requiresRunning` URL (default) shows while its row is up *or* `succeeded` — a finished
   `readiness: exit` row has no process, so hiding its link after success read as "no URL
   registered". `url_visible` carries that rule; do not fold `Succeeded` into `is_up`, which also

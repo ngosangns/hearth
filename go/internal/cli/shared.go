@@ -97,6 +97,18 @@ func sharedConnectionHelp(args []string) bool {
 	return false
 }
 
+func sharedCatalogHelp(args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			return false
+		}
+		if arg == "catalog" {
+			return true
+		}
+	}
+	return false
+}
+
 // splitPassthrough splits args into the part flags are parsed from and verbatim
 // trailing arguments: everything after a `--`, and — for `attach` — everything
 // after the instance id, since those are the recipe's provision arguments and
@@ -168,14 +180,14 @@ func runSharedInner(ctx context.Context, root string, args []string, io *Io, spa
 	if flags.StopIfUnused && subcommand != "detach" {
 		return 0, usageErr("--stop-if-unused is only supported by `shared detach`")
 	}
-	if flags.Yes && subcommand != "remove" && subcommand != "detach" {
-		return 0, usageErr("--yes is only supported by `shared remove` and `shared detach`")
+	if flags.Yes && subcommand != "remove" && subcommand != "detach" && subcommand != "catalog" {
+		return 0, usageErr("--yes is only supported by `shared remove`, `shared detach`, and `shared catalog`")
 	}
 	if flags.Mask && subcommand != "status" && subcommand != "installed" && subcommand != "list" && subcommand != "ensure" {
 		return 0, usageErr("--mask is only supported by `shared list`, `shared status`, `shared installed`, and `shared ensure`")
 	}
-	if flags.Reveal && subcommand != "status" && subcommand != "installed" && subcommand != "connection" && subcommand != "list" && subcommand != "attach" && subcommand != "ensure" {
-		return 0, usageErr("--reveal is only supported by `shared list`, `shared status`, `shared installed`, `shared connection`, `shared attach`, and `shared ensure`")
+	if flags.Reveal && subcommand != "status" && subcommand != "installed" && subcommand != "connection" && subcommand != "list" && subcommand != "attach" && subcommand != "ensure" && subcommand != "catalog" {
+		return 0, usageErr("--reveal is only supported by `shared list`, `shared status`, `shared installed`, `shared connection`, `shared attach`, `shared ensure`, and `shared catalog get`")
 	}
 	// --mask is an explicit no-op: list, status, installed, and ensure mask
 	// unless --reveal. Together the two flags are a usage error.
@@ -202,10 +214,15 @@ func runSharedInner(ctx context.Context, root string, args []string, io *Io, spa
 		}
 		printConnection(io, c.EnsurePayload(), flags.JSON, flags.Reveal)
 		return 0, nil
-	// The remote registry — readable without smp running.
+	// The local catalog — readable without smp running. Nothing is fetched; only
+	// missing starter files are written.
 	case "list":
-		remote := shared.NewRemoteCatalog(shared.SharedRoot(), envOrNil("HEARTH_SHARED_CATALOG_URL"))
-		doc, err := remote.Document()
+		seedStarterCatalog(io)
+		path, err := shared.ResolveCatalogPath(shared.SharedRoot(), os.Getenv("HEARTH_SHARED_CATALOG"))
+		if err != nil {
+			return 0, failErr(ExitUnavailable, err.Error())
+		}
+		doc, err := shared.NewLocalCatalog(path).Document()
 		if err != nil {
 			return 0, failErr(ExitUnavailable, err.Error())
 		}
@@ -415,6 +432,8 @@ func runSharedInner(ctx context.Context, root string, args []string, io *Io, spa
 		}
 		out(io, "removed "+id)
 		return 0, nil
+	case "catalog":
+		return runSharedCatalog(io, flags, rest)
 	default:
 		return 0, usageErr("unknown shared subcommand: " + subcommand)
 	}
@@ -657,13 +676,4 @@ func sharedInstanceSortKey(entry any) (string, string) {
 		return id[:index], id[index+1:]
 	}
 	return id, ""
-}
-
-// envOrNil reads an environment variable, returning nil when it is unset.
-func envOrNil(name string) *string {
-	value, ok := os.LookupEnv(name)
-	if !ok {
-		return nil
-	}
-	return &value
 }
