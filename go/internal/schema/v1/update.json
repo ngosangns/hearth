@@ -9,6 +9,17 @@
     "updateAvailable": {"type": "boolean"},
     "asset": {"type": ["string", "null"]},
     "installPath": {"type": "string"},
+    "app": {
+      "type": "object",
+      "description": "The window app, when it is installed.",
+      "additionalProperties": false,
+      "required": ["path", "installed", "updated"],
+      "properties": {
+        "path": {"type": "string"},
+        "installed": {"type": "string"},
+        "updated": {"type": "boolean"}
+      }
+    },
     "error": {"type": "string"}
   }
 }

@@ -2244,7 +2244,7 @@ const LIGHT_KEY: &str = "hearth.lightAppearance";
 
 fn read_flag(key: &str) -> bool {
     let Ok(output) = std::process::Command::new("defaults")
-        .args(["read", "ns.hearth", key])
+        .args(["read", prefs_domain(), key])
         .output()
     else {
         return false;
@@ -2253,11 +2253,19 @@ fn read_flag(key: &str) -> bool {
     matches!(text.trim(), "1" | "true" | "YES")
 }
 
+fn prefs_domain() -> &'static str {
+    if ns_ui::is_dev_build() {
+        "ns.hearth.dev"
+    } else {
+        "ns.hearth"
+    }
+}
+
 fn write_flag(key: &str, value: bool) {
     let _ = std::process::Command::new("defaults")
         .args([
             "write",
-            "ns.hearth",
+            prefs_domain(),
             key,
             "-bool",
             if value { "true" } else { "false" },

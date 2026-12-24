@@ -382,6 +382,10 @@ func main() {
 	}
 	// `hearth daemon --root <path>` is the spawned form; `--root <path> daemon`
 	// works too.
+	// Once, in a terminal: how to add the window app (see updater.WindowNotice).
+	if len(argv) == 0 || (argv[0] != "daemon" && argv[0] != "update") {
+		updater.WindowNotice(os.Stderr)
+	}
 	var daemonMode bool
 	if len(argv) > 0 && argv[0] == "daemon" {
 		argv = argv[1:]

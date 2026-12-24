@@ -2,7 +2,7 @@ name: Build and publish the release asset
 description: >
   Builds the darwin-arm64 release `hearth` binary, ad-hoc signs it (macOS kills an unsigned
   replacement at launch), checks it, and attaches it to the GitHub Release for `tag`. Needs a
-  macOS runner of either architecture. Idempotent: a re-run uploads over the existing asset.
+  macOS runner of either architecture. Idempotent on a draft; refuses a published release.
   Shared by release.yml (tag push), publish.yml (manual dispatch) and ci.yml (build only).
 
 inputs:
@@ -73,10 +73,16 @@ runs:
         GH_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
-        # Idempotent so a re-run of a failed/partial release job still lands the asset.
+        # The release stays a draft until ns-gpui's scripts/release-app.sh adds the window app
+        # and publishes it. A published release is never overwritten.
+        shasum -a 256 "hearth-${RELEASE_TAG}" > SHA256SUMS
         if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-          gh release upload "$RELEASE_TAG" "hearth-${RELEASE_TAG}" --clobber
+          if [ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" != true ]; then
+            echo "$RELEASE_TAG is already published; release a new version instead" >&2
+            exit 1
+          fi
+          gh release upload "$RELEASE_TAG" "hearth-${RELEASE_TAG}" SHA256SUMS --clobber
         else
-          gh release create "$RELEASE_TAG" "hearth-${RELEASE_TAG}" \
-            --title "$RELEASE_TAG" --generate-notes --verify-tag
+          gh release create "$RELEASE_TAG" "hearth-${RELEASE_TAG}" SHA256SUMS \
+            --draft --title "$RELEASE_TAG" --generate-notes --verify-tag
         fi

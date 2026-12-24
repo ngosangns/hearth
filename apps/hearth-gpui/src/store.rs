@@ -24,7 +24,16 @@ pub fn default_path() -> PathBuf {
     {
         return PathBuf::from(path);
     }
-    ns_ui::home_dir().join("Library/Application Support/HearthApp/workspaces.json")
+    // A Dev window keeps its own list, so it never rewrites the release app's.
+    let dir = if ns_ui::is_dev_build() {
+        "HearthApp Dev"
+    } else {
+        "HearthApp"
+    };
+    ns_ui::home_dir()
+        .join("Library/Application Support")
+        .join(dir)
+        .join("workspaces.json")
 }
 
 pub fn load(path: &Path) -> Result<Vec<Workspace>, String> {
