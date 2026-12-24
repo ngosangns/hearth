@@ -1062,6 +1062,7 @@ impl HearthWindow {
                 div()
                     .flex_1()
                     .min_w(px(150.))
+                    .text_sm()
                     .when(disabled, |name| {
                         name.text_color(cx.theme().muted_foreground)
                     })
