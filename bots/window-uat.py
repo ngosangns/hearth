@@ -199,6 +199,18 @@ def log_follow_and_history():
     wait("scrolled back", lambda: not state()["logFollowing"])
     time.sleep(0.4)
     shot("log-long-scrolled-back")
+    # Scrolling to the top of what is loaded reads the page before it, and the
+    # view stays where the reader is instead of going back to the newest line.
+    loaded = state()["logLines"]
+    for _ in range(40):
+        assert send("input", kind="wheel", x=1150, y=450, dy=2000)["ok"]
+        time.sleep(0.2)
+        if state()["logLines"] > loaded:
+            break
+    wait("older lines", lambda: state()["logLines"] > loaded)
+    time.sleep(0.8)
+    assert not state()["logFollowing"], state()
+    shot("log-older-page-loaded")
     assert send("overlay", name="toast")["ok"]
     wait("failure", lambda: state()["failures"])
     time.sleep(7)
