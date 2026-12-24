@@ -955,28 +955,38 @@ impl HearthWindow {
         } else {
             IconName::ChevronDown
         };
-        let fold = title.clone();
-        let toggle = cx.listener(move |this, _, _, cx| {
-            if !this.collapsed.remove(&fold) {
-                this.collapsed.insert(fold.clone());
+        let toggle = || {
+            let fold = title.clone();
+            move |this: &mut Self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                if !this.collapsed.remove(&fold) {
+                    this.collapsed.insert(fold.clone());
+                }
+                cx.notify();
             }
-            cx.notify();
-        });
+        };
         let count = section.indexes.len();
+        // Only the title wraps: the count stays beside it on the first line.
         let name = h_flex()
             .flex_1()
             .min_w_0()
-            .flex_wrap()
-            .gap_2()
+            .items_center()
+            .gap_1()
             .child(
                 Button::new(("fold", section_index))
                     .ghost()
-                    .small()
+                    .xsmall()
                     .icon(chevron)
-                    .label(title.clone())
                     .accessibility_label(format!("{title}, {count} services"))
                     .aria_expanded(!folded)
-                    .on_click(toggle),
+                    .on_click(cx.listener(toggle())),
+            )
+            .child(
+                div()
+                    .id(("group-title", section_index))
+                    .min_w_0()
+                    .font_medium()
+                    .child(title.clone())
+                    .on_click(cx.listener(toggle())),
             )
             .child(Tag::secondary().small().child(count.to_string()))
             .children(pending.map(|state| tag(Tone::Warn).child(state)));
