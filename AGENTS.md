@@ -54,22 +54,23 @@ anything but darwin-arm64, an equal version unless `--force`; never downgrades.
 
 **Release.** CI (`.github/workflows/ci.yml`), `workflow_call`-able with an optional `ref`, runs Go
 build + test + vet + gofmt, formal and UAT on `ubuntu-latest`, and Go tests + UAT once more on
-`macos-15-intel` (the one macOS job; keep code and tests portable to linux). A `v*.*.*` tag runs CI; a
+`macos-15-intel` (the one macOS job, which also builds and checks the release asset without
+publishing it; keep code and tests portable to linux). A `v*.*.*` tag runs CI; a
 successful tag run triggers `.github/workflows/release.yml` (`workflow_run`, so a red tag never
-publishes; tag/sha from `github.event.workflow_run`) on the self-hosted runner (`timeout-minutes:
-60`), which builds, ad-hoc `codesign`s, and `gh release create --generate-notes` via
-`.github/actions/release-asset` (idempotent, `--clobber`). The version lives only in the repo-root
+publishes; tag/sha from `github.event.workflow_run`) on `macos-15-intel` (`timeout-minutes:
+60`; the hosted arm64 label often went unacquired), which cross-compiles darwin-arm64, ad-hoc
+`codesign`s, checks, and `gh release create --generate-notes` via
+`.github/actions/release-asset` (idempotent, `--clobber`, Go `1.27.x` pinned there). The action is
+read from the tagged commit, so the workflows also set `GOOS`/`GOARCH` on the job — keep that
+while pre-hosted tags can be republished. The version lives only in the repo-root
 `VERSION`, stamped with `-X main.version=`. Hands-off publishing is `.github/workflows/publish.yml`
 (`workflow_dispatch`): bumps `VERSION`, pushes a `release v*` commit to main, calls `ci.yml` on that
 sha, then pushes the `v` tag — self-contained because a `GITHUB_TOKEN` push fires no push events. An
 existing tag is republished; equal/lower versions are refused. The bump uses `RELEASE_TOKEN` when
 present (a PAT pushes to protected `main`), else `GITHUB_TOKEN`.
 
-The self-hosted `{self-hosted, macmini}` runner executes `run:` steps outside a login shell, so
-Homebrew and `~/.cargo/bin` are not on PATH — workflow steps add them via
-`.github/actions/toolchain-path`; `ci.yml` skips fork PRs. `ProtocolVersion`
-(`go/internal/state/state.go`) is the protocol-compatibility signal; a bump is breaking for every
-client. It is **3** since `readiness: { kind: log }` and per-service `restart:` landed.
+`ProtocolVersion` (`go/internal/state/state.go`) is the protocol-compatibility signal; a bump is
+breaking for every client. It is **3** since `readiness: { kind: log }` and per-service `restart:` landed.
 
 ## Sharp edges
 

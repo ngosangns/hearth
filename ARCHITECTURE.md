@@ -29,4 +29,4 @@ Out of scope: a command palette, an extension host, collaboration, a language se
 
 ## GitHub
 
-`.github/actions` holds the steps that more than one workflow runs (`toolchain-path`, `release-asset`). `ci.yml` is `workflow_call` so `publish.yml` can refuse to tag a red tree. That is the part of Zed's `.github` that fits a single-binary tool. Zed's issue-board and guild workflows do not.
+`.github/actions` holds the steps that more than one workflow runs (`release-asset`). `ci.yml` is `workflow_call` so `publish.yml` can refuse to tag a red tree. That is the part of Zed's `.github` that fits a single-binary tool. Zed's issue-board and guild workflows do not.

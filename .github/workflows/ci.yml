@@ -102,7 +102,7 @@ jobs:
 
   # hearth manages processes on macOS, so process groups, `ps`/`lsof` parsing, reaping, sessions
   # and the daemon lifecycle are also run there. Hosted Intel label: arm64 jobs often went
-  # unacquired. The self-hosted runner is not used here, so fork PRs stay safe.
+  # unacquired.
   macos:
     runs-on: macos-15-intel
     timeout-minutes: 45
@@ -119,3 +119,10 @@ jobs:
           cache-dependency-path: go/go.sum
       - run: go test ./...
       - run: go test -tags uat -count=1 ./uat
+      # The release build and its checks, on the runner releases use. Publishes nothing.
+      - id: version
+        run: echo "tag=v$(cat ../VERSION)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/release-asset
+        with:
+          tag: ${{ steps.version.outputs.tag }}
+          publish: "false"

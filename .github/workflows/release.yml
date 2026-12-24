@@ -25,18 +25,19 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       startsWith(github.event.workflow_run.head_branch, 'v')
-    runs-on: [self-hosted, macmini]
+    # macOS for `codesign`. The arm64 label often went unacquired; the asset is cross-compiled.
+    runs-on: macos-15-intel
     timeout-minutes: 60
     env:
       RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+      # Also set here: the action comes from the tagged commit, and one from before the move to
+      # hosted runners would otherwise build for the Intel runner and replace a good asset.
+      GOOS: darwin
+      GOARCH: arm64
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
-      # `gh` lives in Homebrew's bin dir, which the runner service's PATH lacks as well as go's.
-      - uses: ./.github/actions/toolchain-path
-        with:
-          tools: go gh
       - uses: ./.github/actions/release-asset
         with:
           tag: ${{ env.RELEASE_TAG }}
