@@ -64,11 +64,13 @@ publishes; tag/sha from `github.event.workflow_run`) on `macos-15-intel` (`timeo
 `codesign`s, checks, and `gh release create --generate-notes` via
 `.github/actions/release-asset` (idempotent, `--clobber`, Go `1.27.x` pinned there). The action is
 read from the tagged commit, so the workflows also set `GOOS`/`GOARCH` on the job — keep that
-while pre-hosted tags can be republished. The version lives only in the repo-root
+while pre-hosted tags can be republished. CI leaves the release a draft; `../ns-gpui/scripts/release-app.sh hearth vX.Y.Z --publish`, run on an
+Apple silicon Mac, adds `Hearth.app` and publishes it. `install.sh` and `hearth update`
+(`internal/updater/window.go`) read that zip and `SHA256SUMS`. The version lives only in the repo-root
 `VERSION`, stamped with `-X main.version=`. Hands-off publishing is `.github/workflows/publish.yml`
 (`workflow_dispatch`): bumps `VERSION`, pushes a `release v*` commit to main, calls `ci.yml` on that
 sha, then pushes the `v` tag — self-contained because a `GITHUB_TOKEN` push fires no push events. An
-existing tag is republished; equal/lower versions are refused. The bump uses `RELEASE_TOKEN` when
+existing tag is republished only while its release is a draft; equal/lower versions are refused. The bump uses `RELEASE_TOKEN` when
 present (a PAT pushes to protected `main`), else `GITHUB_TOKEN`.
 
 `ProtocolVersion` (`go/internal/state/state.go`) is the protocol-compatibility signal; a bump is

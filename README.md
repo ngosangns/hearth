@@ -71,6 +71,19 @@ stops the daemon and its services: its own processes, `external` services that d
 command (a docker compose unit), and `shared:` entries, which detach. Off a TTY, `hearth manager stop`
 requires `--yes`.
 
+## Window app (macOS, Apple silicon)
+
+One command installs `hearth` and `Hearth.app` into `~/Applications`, without sudo, after checking both against the release's `SHA256SUMS`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ngosangns/hearth/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ngosangns/hearth/main/install.sh | bash -s -- --cli-only
+```
+
+- **Update:** quit the app, then `hearth update`. It updates the command and, when it is installed, the app.
+- **Remove:** end the command with `bash -s -- --uninstall-app` (the app and its window settings) or `bash -s -- --uninstall` (the app and the command). Your hearth data is kept.
+- **Not notarised:** the app is ad hoc signed and Apple has not checked it. macOS warns about files marked as downloaded (quarantine), which a browser does and `curl` does not, so the one-line install opens without the warning. A zip downloaded in a browser is blocked until you allow it in System Settings > Privacy & Security.
+
 ## Commands
 
 `hearth [--root <path>] <command>`; `--root` defaults to the current directory and must come first.
@@ -146,7 +159,7 @@ time=… level=DEBUG msg="hearth exit" code=0 elapsed=9.8ms
 
 The workspace window is `hearth-gpui` in `apps/hearth-gpui`. It has its own Cargo workspace and
 links the shared chrome crate `ns-ui` from the `ns-gpui` repo. That repository is private, so building
-the window needs access to it; no release carries the window.
+the window needs access to it. Releases carry it as a zip (see "Window app").
 It is an HTTP+SSE client of the same daemon: a folder list (Workspaces), the shared-services view
 (Shared), services grouped by `group:`, per-service and per-group start, stop and restart, and a
 log pane with a pinned `daemon log` row. Stop, restart, forget, and kill-and-start ask for
