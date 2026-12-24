@@ -1,8 +1,8 @@
 # hearth-gpui
 
-Hearth uses the saved workspace file (`HEARTH_WORKSPACE_FILE` overrides the path). Its sidebar has two tabs, Workspaces and Shared. On Shared, the sidebar lists installed instances and catalog recipes, and the center shows the one you select. It can add, trust, forget, and refresh a folder, and it reads `status`, `urls`, `logs`, `manager status`, and `shared list` / `shared installed`. Start, stop, restart, group actions, reclaim, and daemon or shared lifecycle commands go to the hearth CLI, after the same confirmations as the Swift app. Refresh never runs `manager ensure`.
+Hearth uses the saved workspace file (`HEARTH_WORKSPACE_FILE` overrides the path). Its sidebar has two tabs, Workspaces and Shared. On Shared, the sidebar lists installed instances and catalog recipes, and the center shows the one you select. It can add, trust, forget, and refresh a folder, and it reads `status`, `urls`, `logs`, `manager status`, and `shared list` / `shared installed`. Start, stop, restart, group actions, reclaim, and daemon or shared lifecycle commands go to the hearth CLI, after a confirmation where the action is destructive. Refresh never runs `manager ensure`.
 
-The window links the shared chrome crate `ns-ui` from the `ns-gpui` repo and calls the installed `hearth` CLI. Build and install the Dev app with `../ns-gpui/scripts/install-dev.sh hearth`; run it from cargo with `cargo run --release` in this directory. Dev control (`ns-dev hearth …`) is described in `ns-gpui/docs/dev-channel.md`.
+The window links the shared chrome crate `ns-ui` from the `ns-gpui` repo and calls the installed `hearth` CLI. Build and install the Dev app with `task dev:install` at the repository root; run it from cargo with `cargo run --release` in this directory. Dev control (`ns-dev hearth …`) is described in `ns-gpui/docs/dev-channel.md`.
 
 ![Hearth: Workspaces sidebar, demo workspace services and the log pane](../../docs/screenshots/hearth-gpui.png)
 
