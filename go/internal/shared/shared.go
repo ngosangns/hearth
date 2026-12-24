@@ -35,8 +35,8 @@ const SharedPortRangeSize uint16 = 900
 // MaxSharedPorts caps a recipe's contiguous port reservation.
 const MaxSharedPorts uint16 = 4
 
-// The pinned remote registry URL.
-const SharedCatalogURL = "https://raw.githubusercontent.com/ngosangns/hearth/main/catalog.json"
+// CatalogFileName is the user-authored shared catalog under the smp root.
+const CatalogFileName = "catalog.json"
 
 // v1 supports exactly one artifact platform.
 const SharedArtifactPlatform = "darwin-arm64"

@@ -1,6 +1,5 @@
-// Ported from rust/crates/hearth-core/src/shared/remote.rs's `mod tests`: the
-// cache/embedded fallback chain, file:// fetch, and the shipped-catalog
-// template-var contract.
+// The local catalog is the file the user wrote. These tests cover that read,
+// a missing or invalid file, and the repo-root example's template vars.
 package shared
 
 import (
@@ -27,63 +26,95 @@ func sampleDoc() string {
 }`
 }
 
-func TestFallsBackToCacheWhenRemoteIsUnreachable(t *testing.T) {
+func TestReadsLocalCatalogUnchanged(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, cacheFileName), []byte(sampleDoc()), 0o644); err != nil {
+	path := filepath.Join(dir, CatalogFileName)
+	if err := os.WriteFile(path, []byte(sampleDoc()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	url := "http://127.0.0.1:1/unreachable"
-	remote := NewRemoteCatalog(dir, &url)
-	doc, err := remote.Document()
+	doc, err := NewLocalCatalog(path).Document()
 	if err != nil {
 		t.Fatal(err)
 	}
 	recipe := doc.Recipe("postgres", "16.4")
 	if recipe == nil || recipe.Artifacts["darwin-arm64"].Sha256 != "abc" {
-		t.Fatal("a cached recipe wins over nothing")
+		t.Fatal("local recipe was not returned")
 	}
-	// A stale cache doesn't hide recipes this build ships.
-	if _, ok := doc.Services["redis"]; !ok {
-		t.Fatal("embedded catalog did not top up the stale cache")
+	if _, ok := doc.Services["redis"]; ok {
+		t.Fatal("local catalog gained a recipe it does not define")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != sampleDoc() {
+		t.Fatal("reading the catalog rewrote it")
 	}
 }
 
-func TestFallsBackToEmbeddedCatalogWithoutRemoteOrCache(t *testing.T) {
-	// No cached document: a private repo makes the pinned raw URL answer 404
-	// forever, so the binary's own copy of catalog.json is what answers.
-	dir := t.TempDir()
-	url := "http://127.0.0.1:1/unreachable"
-	remote := NewRemoteCatalog(dir, &url)
-	doc, err := remote.Document()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := doc.Services["redis"]; !ok {
-		t.Fatal("embedded catalog missing redis")
+func TestMissingCatalogNamesThePath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), CatalogFileName)
+	_, err := NewLocalCatalog(path).Document()
+	if err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("missing catalog: %v", err)
 	}
 }
 
-func TestFileURLFetchesAndWritesThroughCache(t *testing.T) {
+func TestInvalidCatalogErrors(t *testing.T) {
+	path := filepath.Join(t.TempDir(), CatalogFileName)
+	if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := NewLocalCatalog(path).Document()
+	if err == nil || !strings.Contains(err.Error(), "not valid JSON") || !strings.Contains(err.Error(), path) {
+		t.Fatalf("invalid catalog: %v", err)
+	}
+}
+
+func TestResolveCatalogPathRejectsURL(t *testing.T) {
 	dir := t.TempDir()
-	source := filepath.Join(dir, "source-catalog.json")
-	if err := os.WriteFile(source, []byte(sampleDoc()), 0o644); err != nil {
-		t.Fatal(err)
+	for _, override := range []string{
+		"https://example.invalid/catalog.json",
+		"http://127.0.0.1:1/catalog.json",
+		"file:///tmp/catalog.json",
+	} {
+		if _, err := ResolveCatalogPath(dir, override); err == nil || !strings.Contains(err.Error(), "filesystem path") {
+			t.Fatalf("accepted %s: %v", override, err)
+		}
 	}
-	url := "file://" + source
-	remote := NewRemoteCatalog(dir, &url)
-	doc, err := remote.Document()
+	got, err := ResolveCatalogPath(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if doc.Recipe("postgres", "16.4") == nil {
-		t.Fatal("file:// document not served")
-	}
-	cached, err := os.ReadFile(filepath.Join(dir, cacheFileName))
+	want, err := filepath.Abs(filepath.Join(dir, CatalogFileName))
 	if err != nil {
-		t.Fatalf("fetch did not write the cache through: %v", err)
+		t.Fatal(err)
 	}
-	if string(cached) != sampleDoc() {
-		t.Fatal("cache holds different bytes than the fetched document")
+	if got != want {
+		t.Fatalf("default path %s, want %s", got, want)
+	}
+	// A catalog-url file is not a source. The catalog is the json file.
+	if err := os.WriteFile(filepath.Join(dir, "catalog-url"), []byte("https://example.invalid/catalog.json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := NewContext(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Catalog.Path() != want || ctx.CatalogURL != "file://"+want {
+		t.Fatalf("context path %s url %s", ctx.Catalog.Path(), ctx.CatalogURL)
+	}
+	other := filepath.Join(dir, "mine.json")
+	ctx, err = NewContext(dir, &other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Catalog.Path() != other {
+		t.Fatalf("override path %s", ctx.Catalog.Path())
+	}
+	bad := "file:///tmp/catalog.json"
+	if _, err := NewContext(dir, &bad); err == nil {
+		t.Fatal("NewContext accepted a catalog URL")
 	}
 }
 
@@ -114,18 +145,15 @@ func isExtraPort(name string) bool {
 	return true
 }
 
-// The shipped catalog must only reference template vars the daemon renders,
-// and the embedded copy must not drift from the repo-root document.
+// The repo-root catalog.json is the example a user can copy. It must only
+// reference template vars the daemon renders.
 func TestShippedCatalogTemplatesOnlyUseKnownVars(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "catalog.json")
 	text, err := os.ReadFile(path)
 	if err != nil {
 		t.Skipf("repo-root catalog.json not readable: %v", err)
 	}
-	if string(text) != embeddedCatalog {
-		t.Fatal("go/internal/shared/catalog.json drifted from repo-root catalog.json — run `task catalog:write`")
-	}
-	doc, err := parseDocument(embeddedCatalog)
+	doc, err := parseDocument(string(text))
 	if err != nil {
 		t.Fatalf("catalog.json parses: %v", err)
 	}
@@ -135,7 +163,7 @@ func TestShippedCatalogTemplatesOnlyUseKnownVars(t *testing.T) {
 		}
 	}
 	var value map[string]any
-	if err := json.Unmarshal([]byte(embeddedCatalog), &value); err != nil {
+	if err := json.Unmarshal(text, &value); err != nil {
 		t.Fatal(err)
 	}
 	var stringsList []struct{ Path, Text string }

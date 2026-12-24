@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write repo-root catalog.json from dist/catalog/*.sha256 produced by package.sh, and
-scripts/catalog/MANIFEST, the file list pack.sh downloads when it runs from a remote catalog.
+scripts/catalog/MANIFEST, the file list pack.sh downloads when the script itself was fetched from a URL.
 
 The daemon never checks sha256 for `script` artifacts (a rebuild is not byte-reproducible); the
 recorded hash is what smoke.sh verifies when it rewrites each artifact to a file:// `url`.
@@ -8,6 +8,7 @@ recorded hash is what smoke.sh verifies when it rewrites each artifact to a file
 
 import json
 import pathlib
+import shutil
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DIST = ROOT / "dist" / "catalog"
@@ -50,7 +51,7 @@ kafka = VERSIONS["KAFKA_VERSION"]
 document = {
     "version": 1,
     "_comment": (
-        "Shared-services registry served to smp daemons over HTTPS (see docs/shared-services.md). "
+        "Starter catalogue hearth copies to ~/.hearth/shared/catalog.json (see docs/shared-services.md). "
         "darwin-arm64 only. Every artifact is a script: the daemon runs scripts/catalog/pack.sh to build the "
         "tarball on demand (nothing is published as a release asset)."
     ),
@@ -175,12 +176,6 @@ out = ROOT / "catalog.json"
 out.write_text(json.dumps(document, indent=2) + "\n")
 print(f"wrote {out}")
 
-# The Go binary embeds this document (`//go:embed` cannot reach outside its package), so the
-# same bytes must land in go/internal/shared/catalog.json for the no-network fallback.
-embedded = ROOT / "go" / "internal" / "shared" / "catalog.json"
-embedded.write_text(json.dumps(document, indent=2) + "\n")
-print(f"wrote {embedded}")
-
 CATALOG_DIR = ROOT / "scripts" / "catalog"
 payload = sorted(
     p.relative_to(CATALOG_DIR).as_posix()
@@ -194,3 +189,11 @@ manifest.write_text(
     + "\n"
 )
 print(f"wrote {manifest}")
+
+# The copy the binary embeds and seeds into ~/.hearth/shared (go/internal/shared/starter.go).
+STARTER = ROOT / "go" / "internal" / "shared" / "starter"
+shutil.rmtree(STARTER, ignore_errors=True)
+for rel in ["catalog.json", "scripts/catalog/MANIFEST", *("scripts/catalog/" + f for f in ["pack.sh", "package.sh", "versions.env", *payload])]:
+    (STARTER / rel).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / rel, STARTER / rel)
+print(f"wrote {STARTER}")

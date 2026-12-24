@@ -214,6 +214,9 @@ func (t *TarballInstaller) stageScript(name, script string) (string, error) {
 	if path, ok := localCatalogScript(t.CatalogURL, script); ok {
 		return path, nil
 	}
+	if rest, ok := strings.CutPrefix(t.CatalogURL, "file://"); ok && !strings.Contains(script, "://") {
+		return "", Errorf("%s: packaging script not found: %s (a relative script is read beside the catalog file)", name, filepath.Join(filepath.Dir(rest), script))
+	}
 	url := script
 	if !strings.Contains(script, "://") {
 		url = t.catalogOrigin() + "/" + script

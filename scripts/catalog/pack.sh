@@ -1,7 +1,7 @@
 #!/bin/bash
 # Catalog packaging entry. The daemon runs `bash pack.sh <service> <out.tar.gz>`.
-# Next to package.sh this just builds that service. Downloaded alone (remote catalog), it
-# pulls the rest of scripts/catalog from $HEARTH_CATALOG_ORIGIN and re-execs.
+# Next to package.sh this just builds that service. When this script was fetched
+# from a URL, it pulls the rest of scripts/catalog from $HEARTH_CATALOG_ORIGIN and re-execs.
 set -euo pipefail
 
 service="${1:?service name required}"

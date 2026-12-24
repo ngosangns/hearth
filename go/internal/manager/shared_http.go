@@ -51,6 +51,10 @@ func sharedErr(e error) *ManagerHttpError {
 	return newHTTPError(http.StatusInternalServerError, "shared_error", e.Error())
 }
 
+func catalogUnavailable(err error) *ManagerHttpError {
+	return newHTTPError(http.StatusNotFound, "catalog_unavailable", err.Error())
+}
+
 func publishInstall(m *HearthManager, id string, installState shared.InstallState, message *string) {
 	data := map[string]any{"service": id, "installState": string(installState)}
 	if message != nil {
@@ -180,12 +184,10 @@ func (m *HearthManager) getSharedCatalog(w http.ResponseWriter, _ *http.Request,
 		writeHTTPError(w, herr)
 		return
 	}
-	// Rust's `remote.load(false)` prefers a memo/cache; the Go RemoteCatalog
-	// only exposes Document(), which always attempts the fetch first and falls
-	// back to the cache — the refresh path, which is the one that matters here.
-	doc, err := ctx.Remote.Document()
+	// The user-authored catalog. A missing file is an error; nothing is fetched.
+	doc, err := ctx.Catalog.Document()
 	if err != nil {
-		writeHTTPError(w, sharedErr(err))
+		writeHTTPError(w, catalogUnavailable(err))
 		return
 	}
 	writeJSON(w, http.StatusOK, sharedCatalogResponse{Catalog: doc})
@@ -468,16 +470,16 @@ func setInstallState(ctx *shared.Context, id string, installState shared.Install
 }
 
 // ensureRegisteredAndInstalled registers `name@version` in the registry if
-// absent (fetching the remote recipe + allocating a port), ensures it is
+// absent (reading the local catalog and allocating a port), ensures it is
 // installed, and makes sure the running catalog knows the service. Returns the
 // registry row; the caller holds the instance lock.
 func (m *HearthManager) ensureRegisteredAndInstalled(ctx *shared.Context, name, version string) (*shared.SharedInstance, *ManagerHttpError) {
 	id := shared.InstanceID(name, version)
 	instance := ctx.Registry.Get(id)
 	if instance == nil {
-		document, err := ctx.Remote.Document()
+		document, err := ctx.Catalog.Document()
 		if err != nil {
-			return nil, newHTTPError(http.StatusBadGateway, "catalog_unavailable", err.Error())
+			return nil, catalogUnavailable(err)
 		}
 		recipe := document.Recipe(name, version)
 		if recipe == nil {

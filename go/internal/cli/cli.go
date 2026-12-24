@@ -11,8 +11,9 @@
 // The binary calls ParseRoot once, then Main (or RunShared for the `shared`
 // subcommand). Io carries the output/error sinks and the optional interactive
 // confirmation prompt; a nil Confirm means non-interactive. Off a TTY,
-// --kill-unowned, `manager stop`, `shared remove`, and
-// `shared detach --stop-if-unused` require --yes (exit 6 otherwise).
+// --kill-unowned, `manager stop`, `shared remove`,
+// `shared detach --stop-if-unused`, `shared catalog remove`, and
+// replacing a recipe with `shared catalog set` require --yes (exit 6 otherwise).
 package cli
 
 import (
@@ -1589,6 +1590,9 @@ var skillScriptSharedStatus string
 //go:embed skill/scripts/shared-connection.sh
 var skillScriptSharedConnection string
 
+//go:embed skill/scripts/catalog.sh
+var skillScriptCatalog string
+
 // skillScripts is the ordered (name, body) list the skill pack installs.
 var skillScripts = []struct {
 	name string
@@ -1607,6 +1611,7 @@ var skillScripts = []struct {
 	{"shared-list.sh", skillScriptSharedList},
 	{"shared-status.sh", skillScriptSharedStatus},
 	{"shared-connection.sh", skillScriptSharedConnection},
+	{"catalog.sh", skillScriptCatalog},
 }
 
 func skillCommand(root string, rest []string, io *Io) (int, error) {

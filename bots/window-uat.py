@@ -52,7 +52,7 @@ catalog = base / "catalog.json"
 catalog.write_text(json.dumps({"version": 1, "services": {}}))
 env = {"HOME": str(home), "TMPDIR": str(tmp), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "SHELL": "/bin/sh",
        "NS_DEVTOOLS": "1", "HEARTH_WORKSPACE_FILE": str(workspaces),
-       "HEARTH_SHARED_CATALOG_URL": f"file://{catalog}"}
+       "HEARTH_SHARED_CATALOG": str(catalog)}
 sock = tmp / f"ns-dev-{os.getuid()}" / "hearth.sock"
 frames, checks, window = [], [], None
 
@@ -186,6 +186,48 @@ def shared_pane():
     settled(screen="workspaces")
 
 
+def shared_rows():
+    """Instances and recipes in the sidebar, the selected one in the center."""
+    shipped = json.loads((pathlib.Path(__file__).resolve().parent.parent / "catalog.json").read_text())
+    (base / "pack.sh").write_text(
+        'set -e\nwork="$(mktemp -d)"\necho ok > "$work/marker"\n'
+        'tar -czf "${@: -1}" -C "$work" .\nrm -rf "$work"\n')
+    shipped["services"]["echo"] = {"versions": {"1.0.0": {
+        "artifacts": {"darwin-arm64": {"script": "pack.sh"}},
+        "run": {"shell": "exec nc -lk {port}", "exec": True},
+        "readiness": {"kind": "tcp"}}}}
+    catalog.write_text(json.dumps(shipped))
+    assert cli("shared", "catalog", "validate").returncode == 0
+    installed = cli("shared", "install", "echo@1.0.0")
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    assert send("pane", name="workspaces")["ok"]
+    assert send("pane", name="shared")["ok"]
+    wait("recipes", lambda: not state()["busy"])
+    time.sleep(1)
+    for width in (384, 900, 1600):
+        send("resize", width=width, height=700)
+        for name, index in (("instance", 0), ("recipe", 1)):
+            assert send("shared", index=index)["ok"]
+            time.sleep(0.4)
+            shot(f"shared-{name}-{width}")
+        send("nav")
+        time.sleep(0.4)
+        shot(f"shared-list-{width}")
+    catalog.unlink()
+    assert send("pane", name="workspaces")["ok"]
+    assert send("pane", name="shared")["ok"]
+    wait("board", lambda: not state()["busy"])
+    time.sleep(1)
+    for width in (384, 900):
+        send("resize", width=width, height=700)
+        time.sleep(0.4)
+        shot(f"shared-no-catalog-{width}")
+    send("resize", width=1100, height=720)
+    catalog.write_text(json.dumps({"version": 1, "services": {}}))
+    assert send("pane", name="workspaces")["ok"]
+    settled(screen="workspaces")
+
+
 def untrusted_workspace():
     assert send("workspace", index=1)["ok"]
     time.sleep(3)
@@ -240,6 +282,11 @@ def every_width():
     assert not bad, bad
 
 
+def ours():
+    rows = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines()
+    return [r for r in rows if len(r.split()) > 1 and r.split()[1] == str(hearth)]
+
+
 try:
     window = subprocess.Popen([args.window], env=env, cwd=base,
                               stdout=open(out / "window.log", "w"), stderr=subprocess.STDOUT)
@@ -257,6 +304,7 @@ try:
         ("navigation column", daemon_log),
         ("bad commands are rejected", errors),
         ("shared pane draws without smp", shared_pane),
+        ("shared instances, recipes and a missing catalogue", shared_rows),
         ("untrusted workspace gets no daemon", untrusted_workspace),
         ("stopped daemon stays stopped", stopped_daemon_stays_stopped),
         ("layout from 384 to 2000 wide", every_width),
@@ -271,11 +319,12 @@ finally:
             window.kill()
     for root in (project, untrusted):
         cli("manager", "stop", "--yes", root=root)
+    # smp has no project catalog for `manager stop`; the install above started it.
+    for row in ours():
+        if row.split()[-1] == "smp":
+            os.kill(int(row.split()[0]), signal.SIGTERM)
     # Nothing may keep running the private copy of the binary: not a daemon, and
     # not an `events` follower of the window that just quit.
-    def ours():
-        rows = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines()
-        return [r for r in rows if len(r.split()) > 1 and r.split()[1] == str(hearth)]
     deadline = time.time() + 6
     while ours() and time.time() < deadline:
         time.sleep(0.2)
