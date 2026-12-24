@@ -183,6 +183,15 @@ def log_follow_and_history():
     time.sleep(0.6)
     assert state()["logFollowing"], state()
     shot("log-long-following")
+    # A drag selects, and Command-F opens the log's own search.
+    assert send("input", kind="drag", x=870, y=300, to_x=1100, to_y=354)["ok"]
+    time.sleep(0.4)
+    shot("log-selection")
+    assert send("key", key="cmd-f")["ok"]
+    time.sleep(0.6)
+    shot("log-search")
+    assert send("key", key="escape")["ok"]
+    time.sleep(0.4)
     # The wheel over the log pane, which is the right part of a wide window.
     for _ in range(3):
         assert send("input", kind="wheel", x=1150, y=450, dy=600)["ok"]
