@@ -28,6 +28,8 @@ wait only on shared services; `__manager__` is reserved for manager-wide work (s
 
 ## Build, test, release
 
+Window development builds: `task dev:build|dev:run|dev:test` (`scripts/dev-cargo.sh`: Forge into `target-forge/` when installed, else Cargo). Releases, CI, bots and installed apps are Cargo/LLVM only; never copy a Forge-built binary over an installed app.
+
 From `go/`: `go test ./...`, `go vet ./...`, `gofmt -l .` (empty); `task test` / `task clippy` /
 `task ci` from the root, `task formal` for the
 models, race-detector properties and fuzzing, `task uat` / `task gate` for the recorded UAT bots

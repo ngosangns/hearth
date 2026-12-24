@@ -127,6 +127,29 @@ tasks:
       - task: test
       - task: clippy
 
+  dev:build:
+    desc: Debug-build the window (Forge when installed, else Cargo)
+    dir: apps/hearth-gpui
+    cmds:
+      - ../../scripts/dev-cargo.sh build --locked {{.CLI_ARGS}}
+
+  dev:run:
+    desc: Run the window from source (Forge when installed, else Cargo)
+    dir: apps/hearth-gpui
+    cmds:
+      - ../../scripts/dev-cargo.sh run {{.CLI_ARGS}}
+
+  dev:test:
+    desc: Test the window (Forge when installed, else Cargo)
+    dir: apps/hearth-gpui
+    cmds:
+      - ../../scripts/dev-cargo.sh test --locked --features devtools
+
+  dev:clean:
+    desc: Delete the Forge target folder
+    cmds:
+      - rm -rf apps/hearth-gpui/target-forge
+
   dev:install:
     desc: Build the GUI in apps/hearth-gpui and install "Hearth Dev.app" into ~/Applications
     cmds:

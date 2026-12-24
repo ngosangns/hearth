@@ -267,6 +267,26 @@ log pane with a pinned `daemon log` row. Stop, restart, forget, and kill-and-sta
 confirmation. `task dev:install` builds the Dev app from `apps/hearth-gpui` into
 `~/Applications/Hearth Dev.app`; `task dev:install:all` installs the CLI first.
 
+### Development builds with Forge
+
+[Forge](https://github.com/0xtlt/forge) wraps Cargo with its own debug code generator and a build cache shared between projects. It is optional and only used for window development: releases, CI, the bots and `task dev:install` keep using Cargo with LLVM.
+
+```bash
+task dev:build     # debug build of the window
+task dev:run       # run the window from source
+task dev:test      # window tests
+task dev:clean     # delete the target-forge folder
+```
+
+`scripts/dev-cargo.sh` runs `forge` when it is installed and `cargo` otherwise.
+
+- Setup: install a Forge release into `~/.forge` with `forge` on `PATH`, and the rustup toolchain it was built for (v0.2.3: `rustup toolchain install 1.100.1`). `forge doctor` checks both.
+- Forge builds go to `target-forge/`, Cargo builds to `target/`. Do not point both at one folder, and delete the one you are not using to save disk.
+- The cache is in `~/.forge/store`. Limit it with `forge store config set --max-size 6G`; clean it with `forge store gc`.
+- Back to Cargo: `HEARTH_NO_FORGE=1`, or plain `cargo`. `forge build --llvm` keeps the cache but compiles with LLVM.
+- Remove Forge: `rm -rf ~/.forge ~/.local/bin/forge`.
+- Do not copy a Forge-built binary over an installed app or CLI.
+
 ## Screenshots
 
 ![Service list and log pane for a demo project](docs/screenshots/hearth-1440.png)
