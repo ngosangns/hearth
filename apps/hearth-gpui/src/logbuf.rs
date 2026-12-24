@@ -13,14 +13,22 @@ pub const LOG_PAGE: u64 = 16 * 1024;
 const MAX_WINDOW: u64 = 1024 * 1024;
 const BACKSCAN: u64 = 4096;
 
+/// A colour an escape sequence asked for: one of the eight named ones, which
+/// the theme draws, or an exact `0xRRGGBB` from the 256 and 24-bit forms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnsiColor {
+    Named(u8),
+    Rgb(u32),
+}
+
 /// One colored span on a plain log line. Offsets are bytes into that line.
-/// `fg` and `bg` are `0xRRGGBB`. Unset colors use the pane's own text color.
+/// Unset colors use the pane's own text color.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LogPaint {
     pub start: usize,
     pub end: usize,
-    pub fg: Option<u32>,
-    pub bg: Option<u32>,
+    pub fg: Option<AnsiColor>,
+    pub bg: Option<AnsiColor>,
     pub bold: bool,
     pub dim: bool,
     pub italic: bool,
@@ -44,157 +52,12 @@ pub struct LogPage {
     pub reset: bool,
 }
 
-/// A character-column selection inside the loaded log lines.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LogSelection {
-    pub anchor_line: usize,
-    pub anchor_col: usize,
-    pub head_line: usize,
-    pub head_col: usize,
-}
-
-impl LogSelection {
-    pub fn is_caret(self) -> bool {
-        self.anchor_line == self.head_line && self.anchor_col == self.head_col
-    }
-
-    /// Inclusive start and exclusive end as `(line, char column)`.
-    pub fn ordered(self) -> ((usize, usize), (usize, usize)) {
-        let anchor = (self.anchor_line, self.anchor_col);
-        let head = (self.head_line, self.head_col);
-        if anchor <= head {
-            (anchor, head)
-        } else {
-            (head, anchor)
-        }
-    }
-}
-
-/// Still on the tail. A few pixels cover rounding; any further travel leaves
-/// the bottom, so a short scroll keeps the current rows when new lines arrive.
-pub fn sticks_to_tail(max_scroll: f32, scroll: f32) -> bool {
-    !max_scroll.is_finite() || max_scroll <= 0.5 || !scroll.is_finite() || max_scroll - scroll <= 4.
-}
-
-/// Byte range to paint on `line` for this selection. `None` when the line is outside it.
-pub fn selection_bytes(
-    selection: LogSelection,
-    line_index: usize,
-    line: &str,
-) -> Option<std::ops::Range<usize>> {
-    if selection.is_caret() {
-        return None;
-    }
-    let (start, end) = selection.ordered();
-    if line_index < start.0 || line_index > end.0 {
-        return None;
-    }
-    let from = if line_index == start.0 {
-        byte_at(line, start.1)
-    } else {
-        0
-    };
-    let to = if line_index == end.0 {
-        byte_at(line, end.1)
-    } else {
-        line.len()
-    };
-    (from < to).then_some(from..to)
-}
-
-pub fn selected_text(lines: &[String], selection: LogSelection) -> String {
-    if selection.is_caret() || lines.is_empty() {
-        return String::new();
-    }
-    let (start, end) = selection.ordered();
-    let last = lines.len() - 1;
-    if start.0 > last {
-        return String::new();
-    }
-    let end_line = end.0.min(last);
-    let mut parts = Vec::new();
-    for (index, line) in lines.iter().enumerate().take(end_line + 1).skip(start.0) {
-        if start.0 == end_line {
-            let from = byte_at(line, start.1);
-            let to = byte_at(line, end.1);
-            parts.push(line.get(from..to.max(from)).unwrap_or("").to_string());
-            break;
-        } else if index == start.0 {
-            parts.push(line.get(byte_at(line, start.1)..).unwrap_or("").to_string());
-        } else if index == end_line {
-            parts.push(line.get(..byte_at(line, end.1)).unwrap_or("").to_string());
-        } else {
-            parts.push(line.clone());
-        }
-    }
-    parts.join("\n")
-}
-
-fn byte_at(line: &str, column: usize) -> usize {
-    line.char_indices()
-        .nth(column)
-        .map(|(index, _)| index)
-        .unwrap_or(line.len())
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogFetch {
     Page(LogPage),
     Same,
     Exhausted,
     Failed(String),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Thumb {
-    pub top: f32,
-    pub height: f32,
-    pub travel: f32,
-    pub max_scroll: f32,
-    pub scroll: f32,
-    pub viewport: f32,
-    pub scrollable: bool,
-}
-
-pub fn thumb_metrics(viewport: f32, content: f32, scroll: f32) -> Thumb {
-    let viewport = if viewport.is_finite() && viewport > 1. {
-        viewport
-    } else {
-        1.
-    };
-    let content = if content.is_finite() {
-        content.max(0.)
-    } else {
-        0.
-    };
-    let max_scroll = (content - viewport).max(0.);
-    let scrollable = max_scroll > 0.5;
-    let min_thumb = 28_f32.min(viewport);
-    let height = if scrollable {
-        (viewport * viewport / content.max(viewport)).clamp(min_thumb, viewport)
-    } else {
-        viewport
-    };
-    let travel = (viewport - height).max(0.);
-    let scroll = if scroll.is_finite() {
-        scroll.clamp(0., max_scroll)
-    } else {
-        0.
-    };
-    let top = if max_scroll <= 0.5 || travel <= 0. {
-        0.
-    } else {
-        scroll / max_scroll * travel
-    };
-    Thumb {
-        top,
-        height,
-        travel,
-        max_scroll,
-        scroll,
-        viewport,
-        scrollable,
-    }
 }
 
 /// The log file for one service inside a runtime directory.
@@ -227,7 +90,8 @@ pub fn fetch_earlier(path: &Path, page: u64, origin: u64, end: u64) -> LogFetch 
         Ok(origin) => origin,
         Err(error) => return LogFetch::Failed(error),
     };
-    if new_origin >= origin {
+    // Nothing older, or the loaded window is as large as it may grow.
+    if new_origin >= origin || len - new_origin > MAX_WINDOW {
         return LogFetch::Exhausted;
     }
     let inserted = match read_span(&mut file, new_origin, origin) {
@@ -435,8 +299,8 @@ struct Decoded {
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 struct Sgr {
-    fg: Option<u32>,
-    bg: Option<u32>,
+    fg: Option<AnsiColor>,
+    bg: Option<AnsiColor>,
     bold: bool,
     dim: bool,
     italic: bool,
@@ -514,9 +378,11 @@ impl Sgr {
                         }
                         index += 2;
                     } else if parts.get(index + 1) == Some(&2) && index + 4 < parts.len() {
-                        let color = (parts[index + 2].min(255) << 16)
-                            | (parts[index + 3].min(255) << 8)
-                            | parts[index + 4].min(255);
+                        let color = AnsiColor::Rgb(
+                            (parts[index + 2].min(255) << 16)
+                                | (parts[index + 3].min(255) << 8)
+                                | parts[index + 4].min(255),
+                        );
                         if foreground {
                             next.fg = Some(color)
                         } else {
@@ -534,21 +400,18 @@ impl Sgr {
 }
 
 /// ANSI 0 is black. The log pane is dark, so foreground 0 is a readable gray.
-fn ansi_color(index: u32) -> u32 {
-    const PALETTE: [u32; 16] = [
-        0x9aa3b2, 0xcc2626, 0x26a633, 0xbf991a, 0x3366e6, 0xb340b3, 0x26a6b3, 0xbfbfbf, 0x737373,
-        0xff5959, 0x66e673, 0xffe666, 0x73a6ff, 0xe680e6, 0x73f2f2, 0xffffff,
-    ];
-    PALETTE[index as usize % 16]
+/// The named colours: 0 to 7, and 8 to 15 for their bright forms.
+fn ansi_color(index: u32) -> AnsiColor {
+    AnsiColor::Named((index % 8) as u8)
 }
 
-fn indexed_color(index: u32) -> Option<u32> {
+fn indexed_color(index: u32) -> Option<AnsiColor> {
     if index <= 15 {
         return Some(ansi_color(index));
     }
     if (232..=255).contains(&index) {
         let level = 8 + (index - 232) * 10;
-        return Some((level << 16) | (level << 8) | level);
+        return Some(AnsiColor::Rgb((level << 16) | (level << 8) | level));
     }
     if (16..=231).contains(&index) {
         let n = index - 16;
@@ -556,7 +419,7 @@ fn indexed_color(index: u32) -> Option<u32> {
         let red = steps[(n / 36) as usize];
         let green = steps[((n / 6) % 6) as usize];
         let blue = steps[(n % 6) as usize];
-        return Some((red << 16) | (green << 8) | blue);
+        return Some(AnsiColor::Rgb((red << 16) | (green << 8) | blue));
     }
     None
 }
@@ -769,7 +632,7 @@ mod tests {
         let page = page(fetch_tail(&path, 64));
         assert_eq!(page.lines, vec!["plain", "red"]);
         assert!(page.paints[0].is_empty());
-        assert_eq!(page.paints[1][0].fg, Some(0xcc2626));
+        assert_eq!(page.paints[1][0].fg, Some(AnsiColor::Named(1)));
         assert_eq!(page.paints[1][0].start, 0);
         assert_eq!(page.paints[1][0].end, 3);
         let _ = std::fs::remove_dir_all(dir);
@@ -785,19 +648,19 @@ mod tests {
         );
         let page = page(fetch_tail(&path, 256));
         assert_eq!(page.lines, vec!["LOG [Nest]", "red", "still", "keep"]);
-        assert_eq!(page.paints[0][0].fg, Some(0x26a633));
+        assert_eq!(page.paints[0][0].fg, Some(AnsiColor::Named(2)));
         assert_eq!(
             &page.lines[0][page.paints[0][0].start..page.paints[0][0].end],
             "LOG"
         );
-        assert_eq!(page.paints[0][1].fg, Some(0xbf991a));
+        assert_eq!(page.paints[0][1].fg, Some(AnsiColor::Named(3)));
         assert_eq!(
             &page.lines[0][page.paints[0][1].start..page.paints[0][1].end],
             "[Nest]"
         );
         assert!(page.paints[1][0].bold);
-        assert_eq!(page.paints[1][0].fg, Some(0xcc2626));
-        assert_eq!(page.paints[2][0].fg, Some(0xcc2626));
+        assert_eq!(page.paints[1][0].fg, Some(AnsiColor::Named(1)));
+        assert_eq!(page.paints[2][0].fg, Some(AnsiColor::Named(1)));
         assert!(page.paints[3].is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -833,51 +696,6 @@ mod tests {
     }
 
     #[test]
-    fn selection_reads_the_dragged_span_and_ignores_a_caret() {
-        let lines = vec![
-            "alpha".to_string(),
-            "bravo".to_string(),
-            "chárlie".to_string(),
-        ];
-        let selection = LogSelection {
-            anchor_line: 0,
-            anchor_col: 2,
-            head_line: 2,
-            head_col: 3,
-        };
-        assert_eq!(selected_text(&lines, selection), "pha\nbravo\nchá");
-        assert_eq!(selection_bytes(selection, 1, "bravo"), Some(0..5));
-        assert_eq!(selection_bytes(selection, 2, "chárlie"), Some(0..4));
-        let backward = LogSelection {
-            anchor_line: 2,
-            anchor_col: 3,
-            head_line: 0,
-            head_col: 2,
-        };
-        assert_eq!(
-            selected_text(&lines, backward),
-            selected_text(&lines, selection)
-        );
-        let caret = LogSelection {
-            anchor_line: 1,
-            anchor_col: 1,
-            head_line: 1,
-            head_col: 1,
-        };
-        assert!(caret.is_caret());
-        assert_eq!(selected_text(&lines, caret), "");
-        assert_eq!(selection_bytes(caret, 1, "bravo"), None);
-    }
-
-    #[test]
-    fn a_few_pixels_stay_on_the_tail_and_a_short_scroll_leaves_it() {
-        assert!(sticks_to_tail(1000., 1000.));
-        assert!(sticks_to_tail(1000., 996.));
-        assert!(!sticks_to_tail(1000., 990.));
-        assert!(sticks_to_tail(0., 0.));
-    }
-
-    #[test]
     fn refresh_drops_the_front_once_the_window_passes_a_megabyte() {
         let dir = temp("trim");
         let path = dir.join("svc.log");
@@ -907,15 +725,5 @@ mod tests {
         assert_ne!(grown.lines[0], "A000000");
         assert_eq!(grown.lines.len() + grown.dropped, first.lines.len() + extra);
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn thumb_sits_at_the_bottom_when_scrolled_to_the_end() {
-        let thumb = thumb_metrics(100., 400., 300.);
-        assert!(thumb.scrollable);
-        assert!(thumb.height < 100.);
-        assert!((thumb.top + thumb.height - 100.).abs() < 0.6);
-        let top = thumb_metrics(100., 400., 0.);
-        assert!(top.top < 0.6);
     }
 }

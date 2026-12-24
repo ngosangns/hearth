@@ -411,9 +411,13 @@ restarter is still alive while it waits), and an HTTP shutdown logs `shutdown re
 - The folder list is `~/Library/Application Support/HearthApp/workspaces.json` (`{ id, path,
   trusted, addedAt }`); `HEARTH_WORKSPACE_FILE` overrides it. `hearth workspaces list` reads it
   without creating it — a missing file is empty.
-- Layout follows the measured pane, not the window: use `ns_ui::body_width`/`width_probe`,
-  `fitted_split`, and `ns_ui::dialog`/`confirm_dialog` (Ely's `ConfirmDialog` cuts long messages).
-  The window UAT sweeps 384–2000 wide; add a new pane or dialog to `every_width`.
+- The window is stock GPUI Kit (gpui 0.3, `gpui-kit` 1.1) plus `ns-ui`: screens in `views.rs`,
+  the log in `ns_ui::LogView` behind `logpane.rs`. Use Kit components and the theme's colours,
+  radius and fonts; no restyled copies. A failure is an inline `Alert` that stays until dismissed
+  and pushes the page down — a sticky Kit notification covers content.
+- Smallest window 640×480; the board and log sit side by side from 1100 wide. The window UAT
+  sweeps 640–2000; add a new pane or dialog to `every_width`. UAT clicks take their position from
+  `mark(…)`/`where`, never fixed points (fonts move them).
 - Destructive actions confirm explicitly: trust, forget (services keep running), stop/restart daemon
   (restart keeps services up), kill-unowned reclaim, and shared remove (`force` when attachments >
   0). Stop/restart/remove of a shared instance, and stop/restart of a project `shared:` row

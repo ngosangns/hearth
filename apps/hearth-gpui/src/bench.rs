@@ -3,10 +3,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use super::catalog::{Catalog, ServiceGroup, service_groups_hiding, visible_groups};
-use super::logbuf::LogPaint;
+use super::logbuf::{AnsiColor, LogPaint};
 use super::{
     Attachment, Board, BoardCache, Counts, Instance, Service, SharedCache, UrlRow, count_services,
-    display_instance_state, failed_label, group_recipes, hearth_yaml_entry, logview, loss_sentence,
+    display_instance_state, failed_label, group_recipes, hearth_yaml_entry, levels, loss_sentence,
     parent_hint, port_line, recipe_index, remove_confirm, remove_tip, restart_tip, scope_text,
     show_install, split_instances, start_tip, stop_confirm, stop_tip, store, workspace_count,
 };
@@ -15,7 +15,6 @@ const WORKSPACES: usize = 30;
 const SERVICES_PER_BOARD: usize = 40;
 const GROUPS_PER_BOARD: usize = 5;
 const LOG_LINES: usize = 50_000;
-const LOG_COLUMNS: usize = 100;
 const RECIPE_NAMES: usize = 200;
 const RECIPE_VERSIONS: usize = 3;
 const INSTANCES: usize = 120;
@@ -28,8 +27,7 @@ struct LargeFixture {
     boards: Vec<Board>,
     log_lines: Rc<Vec<String>>,
     log_paints: Rc<Vec<Vec<LogPaint>>>,
-    log_rows: Rc<logview::Rows>,
-    log_levels: Rc<Vec<logview::LineLevel>>,
+    log_levels: Rc<Vec<levels::LineLevel>>,
     recipes: Vec<(String, String)>,
     instances: Vec<Instance>,
 }
@@ -136,7 +134,7 @@ fn build_large_fixture() -> LargeFixture {
                 LogPaint {
                     start: 0,
                     end: 20,
-                    fg: Some(0x808080),
+                    fg: Some(AnsiColor::Rgb(0x808080)),
                     bg: None,
                     bold: false,
                     dim: true,
@@ -147,7 +145,11 @@ fn build_large_fixture() -> LargeFixture {
                 LogPaint {
                     start: 20,
                     end: line.len(),
-                    fg: Some(if index % 10 < 2 { 0xcc3333 } else { 0x33aa66 }),
+                    fg: Some(if index % 10 < 2 {
+                        AnsiColor::Rgb(0xcc3333)
+                    } else {
+                        AnsiColor::Rgb(0x33aa66)
+                    }),
                     bg: None,
                     bold: index % 10 == 0,
                     dim: false,
@@ -164,8 +166,7 @@ fn build_large_fixture() -> LargeFixture {
     // frames only clone Rc's; the rebuild cost is log_wrap/log_levels below.
     let log_lines = Rc::new(log_lines);
     let log_paints = Rc::new(log_paints);
-    let log_rows = Rc::new(logview::wrap(&log_lines, LOG_COLUMNS));
-    let log_levels = Rc::new(logview::levels(&log_lines));
+    let log_levels = Rc::new(levels::levels(&log_lines));
     let recipes: Vec<(String, String)> = (0..RECIPE_NAMES)
         .flat_map(|name| {
             (1..=RECIPE_VERSIONS)
@@ -218,7 +219,6 @@ fn build_large_fixture() -> LargeFixture {
         boards,
         log_lines,
         log_paints,
-        log_rows,
         log_levels,
         recipes,
         instances,
@@ -305,9 +305,8 @@ fn workspace_frame_data_work(fixture: &LargeFixture, cache: &BoardCache) {
     let failed = failed_label(&cache.failed);
     let lines = Rc::clone(&fixture.log_lines);
     let paints = Rc::clone(&fixture.log_paints);
-    let rows = Rc::clone(&fixture.log_rows);
     let levels = Rc::clone(&fixture.log_levels);
-    black_box((summary, failed, lines, paints, rows, levels));
+    black_box((summary, failed, lines, paints, levels));
 }
 
 fn shared_sidebar_text(fixture: &LargeFixture) {
@@ -408,13 +407,11 @@ fn perf_bench_large() {
         board.urls.len()
     );
     println!(
-        "DATASET log_lines={} log_paint_vectors={} log_paint_spans={} log_bytes={} wrapped_rows={} log_columns={}",
+        "DATASET log_lines={} log_paint_vectors={} log_paint_spans={} log_bytes={}",
         fixture.log_lines.len(),
         fixture.log_paints.len(),
         fixture.log_paints.iter().map(Vec::len).sum::<usize>(),
-        fixture.log_lines.iter().map(String::len).sum::<usize>(),
-        fixture.log_rows.len(),
-        LOG_COLUMNS
+        fixture.log_lines.iter().map(String::len).sum::<usize>()
     );
     println!(
         "DATASET recipe_names={} versions_per_name={} recipes={} instances={} in_use={} idle={} attachments={}",
@@ -440,7 +437,7 @@ fn perf_bench_large() {
         "NOTE no layout/GPU/element building, event wiring, or selected-instance details; totals are data-work lower bounds, not actual frame times. No in-flight jobs."
     );
     println!(
-        "NOTE board_cache_refresh/shared_cache_refresh are the cold recompute a board or shared load pays; every other metric is the cached per-frame path. log_wrap/log_levels run on resize or log refresh."
+        "NOTE board_cache_refresh/shared_cache_refresh are the cold recompute a board or shared load pays; every other metric is the cached per-frame path. log_levels runs on log refresh."
     );
     println!(
         "NOTE median of {TIMED_RUNS} runs after {WARMUP_RUNS} warm-ups per measurement; output disposal included; totals timed independently, not summed component medians."
@@ -494,10 +491,7 @@ fn perf_bench_large() {
         Rc::clone(black_box(&fixture.log_paints))
     });
     measure_median_ms("log_cache_rc_clones", || {
-        (
-            Rc::clone(black_box(&fixture.log_rows)),
-            Rc::clone(black_box(&fixture.log_levels)),
-        )
+        Rc::clone(black_box(&fixture.log_levels))
     });
     measure_median_ms("board_cache_refresh", || {
         BoardCache::refresh(
@@ -533,11 +527,8 @@ fn perf_bench_large() {
         shared_frame_data_work(black_box(&fixture), black_box(&shared_cache))
     });
 
-    measure_median_ms("log_wrap", || {
-        logview::wrap(black_box(&fixture.log_lines), black_box(LOG_COLUMNS))
-    });
     measure_median_ms("log_levels", || {
-        logview::levels(black_box(&fixture.log_lines))
+        levels::levels(black_box(&fixture.log_lines))
     });
 }
 
@@ -956,7 +947,6 @@ fn large_fixture_has_expected_sizes_membership_and_paint_ranges() {
     assert_eq!(fixture.log_lines.len(), LOG_LINES);
     assert_eq!(fixture.log_paints.len(), LOG_LINES);
     assert_eq!(fixture.log_levels.len(), LOG_LINES);
-    assert!(fixture.log_rows.rows.iter().any(|row| row.cont));
     assert_eq!(
         fixture.log_paints.iter().map(Vec::len).sum::<usize>(),
         80_000
