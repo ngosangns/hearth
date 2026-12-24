@@ -2,7 +2,7 @@
 //! `main.rs`; this file only lays them out.
 
 use gpui::{
-    AnyElement, AppContext as _, ClipboardItem, Context, Div, ElementId, Entity, IntoElement,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, ElementId, Entity, IntoElement,
     ParentElement as _, Render, SharedString, Stateful, Styled as _, Window, canvas, div,
     prelude::*, px,
 };
@@ -76,15 +76,15 @@ fn mark(name: impl Into<String>, control: impl IntoElement) -> Div {
     wrapper
 }
 
-fn tag(tone: Tone) -> Tag {
-    match tone {
-        Tone::Ok => Tag::success(),
-        Tone::Warn => Tag::warning(),
-        Tone::Err => Tag::danger(),
-        Tone::Info => Tag::info(),
-        Tone::Neutral => Tag::secondary(),
-    }
-    .small()
+fn tag(tone: Tone, cx: &App) -> Tag {
+    let tone = match tone {
+        Tone::Ok => ns_ui::Tone::Ok,
+        Tone::Warn => ns_ui::Tone::Warn,
+        Tone::Err => ns_ui::Tone::Err,
+        Tone::Info => ns_ui::Tone::Accent,
+        Tone::Neutral => ns_ui::Tone::Neutral,
+    };
+    ns_ui::soft_tag(tone, cx).small()
 }
 
 /// The sidebar's state mark. Each state has its own shape, not only a colour.
@@ -770,7 +770,7 @@ impl HearthWindow {
             .into_any_element()
     }
 
-    fn daemon_status(&self, up: bool, working: bool, tip: String) -> Stateful<Div> {
+    fn daemon_status(&self, up: bool, working: bool, tip: String, cx: &App) -> Stateful<Div> {
         let (tone, word) = match daemon_dot_tone(up, working) {
             DaemonDotTone::Running => (Tone::Ok, "Running"),
             DaemonDotTone::Stopped => (Tone::Err, "Stopped"),
@@ -779,7 +779,7 @@ impl HearthWindow {
         let tip = SharedString::from(tip);
         div()
             .id("daemon-status")
-            .child(tag(tone).child(word))
+            .child(tag(tone, cx).child(word))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
     }
 
@@ -803,7 +803,7 @@ impl HearthWindow {
         let daemon = h_flex()
             .flex_wrap()
             .gap_2()
-            .child(self.daemon_status(self.daemon_up, working.is_some(), tip))
+            .child(self.daemon_status(self.daemon_up, working.is_some(), tip, cx))
             .child(if self.daemon_up {
                 action("stop-daemon", IconName::Square, "Stop")
                     .tooltip("Stop the daemon and its services")
@@ -989,7 +989,7 @@ impl HearthWindow {
                     .on_click(cx.listener(toggle())),
             )
             .child(Tag::secondary().small().child(count.to_string()))
-            .children(pending.map(|state| tag(Tone::Warn).child(state)));
+            .children(pending.map(|state| tag(Tone::Warn, cx).child(state)));
         // The group's commands keep one place, however long its name is.
         let mut actions = h_flex().flex_none().gap_1();
         if section.actions {
@@ -1062,7 +1062,7 @@ impl HearthWindow {
         let state = if disabled {
             Tag::secondary().small().child("disabled")
         } else {
-            tag(state_tone(&shown)).child(state_label(&shown).to_string())
+            tag(state_tone(&shown), cx).child(state_label(&shown).to_string())
         };
         let line = h_flex()
             .w_full()
@@ -1260,7 +1260,7 @@ impl HearthWindow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_color(cx.theme().primary)
+                    .text_color(cx.theme().link)
                     .child(name),
             )
             .when(self.log_loading && !self.log.is_empty(), |header| {
@@ -1365,7 +1365,7 @@ impl HearthWindow {
             .flex_wrap()
             .gap_2()
             .child(div().text_xs().child("Shared daemon"))
-            .child(self.daemon_status(self.smp_up, pending, tip.to_string()));
+            .child(self.daemon_status(self.smp_up, pending, tip.to_string(), cx));
         if !self.smp_up {
             row = row.child(
                 action("shared-ensure", IconName::Play, "Start")
@@ -1541,7 +1541,7 @@ impl HearthWindow {
                     .flex_wrap()
                     .gap_2()
                     .child(div().text_base().font_semibold().child(id))
-                    .child(tag(state_tone(&state)).child(state.clone()))
+                    .child(tag(state_tone(&state), cx).child(state.clone()))
                     .when(marked, |row| row.child(Spinner::new().xsmall())),
             )
             .child(DescriptionList::new().columns(1).item("Details", facts, 1))
@@ -1655,7 +1655,7 @@ impl HearthWindow {
         if let Some(error) = attachment.error.clone() {
             block = block.child(Alert::error(("attachment-error", number), error));
         }
-        GroupBox::new().outline().title(name).child(block)
+        GroupBox::new().fill().title(name).child(block)
     }
 
     /// The selected catalog version: install it, or copy the hearth.yaml lines.
@@ -1725,13 +1725,15 @@ impl HearthWindow {
                     .gap_2()
                     .child(div().text_base().font_semibold().child(name))
                     .child(Tag::secondary().small().child(version))
-                    .child(tag(if installed { Tone::Ok } else { Tone::Neutral }).child(
-                        if installed {
-                            "Installed"
-                        } else {
-                            "Not installed"
-                        },
-                    ))
+                    .child(
+                        tag(if installed { Tone::Ok } else { Tone::Neutral }, cx).child(
+                            if installed {
+                                "Installed"
+                            } else {
+                                "Not installed"
+                            },
+                        ),
+                    )
                     .when(pending, |row| row.child(Spinner::new().xsmall())),
             )
             .child(actions)
