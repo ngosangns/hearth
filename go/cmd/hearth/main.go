@@ -135,6 +135,10 @@ func runSmpSubcommand(rest []string) int {
 	if v := os.Getenv("HEARTH_SHARED_CATALOG"); v != "" {
 		catalogPath = &v
 	}
+	// A machine that cannot be seeded still has its registered instances to run.
+	if err := shared.SeedStarterCatalog(root, os.Getenv("HEARTH_SHARED_CATALOG")); err != nil {
+		fmt.Fprintf(os.Stderr, "hearth smp: starter catalog: %v\n", err)
+	}
 	ctx, err := shared.NewContext(root, catalogPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hearth smp: cannot open %s: %v\n", root, err)

@@ -65,7 +65,7 @@ Run a command that changes a process or a file only when the user asked for that
 
 **Find URLs.** `scripts/urls.sh` or `scripts/urls.sh <service>`. A finished one-shot can still have a URL.
 
-**Shared recipes and connection, masked.** `scripts/shared-list.sh` reads the local catalog at `~/.hearth/shared/catalog.json`. `scripts/shared-connection.sh <service>` is this project's connection. `scripts/shared-status.sh` is the instance list. Add `--reveal` only when the user asked for the password or URL.
+**Shared recipes and connection, masked.** `scripts/shared-list.sh` reads the local catalog at `~/.hearth/shared/catalog.json`; a missing catalog or packaging script is first written from the starter hearth ships, and existing files are not changed. `scripts/shared-connection.sh <service>` is this project's connection. `scripts/shared-status.sh` is the instance list. Add `--reveal` only when the user asked for the password or URL.
 
 **Create or edit that catalog.** `scripts/catalog.sh` does not need a project `hearth.yaml` and does not start smp. `path` prints the file. `validate` checks it. `get <name>@<version>` prints one recipe, secrets masked. `init` creates `{ "version": 1, "services": {} }` only when the file is missing. `set <name>@<version> <recipe.json>` adds a recipe; replacing an existing version needs `--yes`. `remove <name>@<version> --yes` drops that version from the file. An installed instance keeps the recipe it was registered with. A recipe object needs `artifacts.darwin-arm64` (`url` or `script`, not both), `run`, and `readiness`. The shape is in `docs/shared-services.md`. `HEARTH_SHARED_CATALOG` is a filesystem path that replaces the default file for that process.
 

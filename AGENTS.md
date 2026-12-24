@@ -359,14 +359,16 @@ restarter is still alive while it waits), and an HTTP shutdown logs `shutdown re
   instance keeps the recipe it was registered with after `catalog.json` changes. The live catalog
   is the local file `~/.hearth/shared/catalog.json`. `HEARTH_SHARED_CATALOG`, when set, is a
   filesystem path for that process. `shared list` and smp read that file and do not fetch or
-  rewrite it. `hearth shared catalog` (`path`, `init`, `validate`, `get`, `set`, `remove`) edits
+  rewrite it (a missing one is seeded, below). `hearth shared catalog` (`path`, `init`, `validate`, `get`, `set`, `remove`) edits
   it; `init` refuses an existing file, and replacing or removing a recipe needs `--yes` off a TTY.
   `scripts/catalog.sh` calls that command and does not pass `--root`. A URL (`http://`, `https://`,
   `file://`) is rejected, and `catalog-url` is not read.
-  There is no embedded catalog and no merge of recipes the file does not list. A relative `script`
-  resolves beside that file (`CatalogURL` is `file://` plus the absolute path). The repo-root
-  `catalog.json` is the example `task catalog:write` regenerates; its recipes run
-  `scripts/catalog/pack.sh`, so a machine gets them by copying both into `~/.hearth/shared/`.
+  There is no merge of recipes the file does not list. A relative `script`
+  resolves beside that file (`CatalogURL` is `file://` plus the absolute path). The binary embeds
+  `go/internal/shared/starter/`, a copy of `catalog.json` + `scripts/catalog/` that
+  `task catalog:write` regenerates (`starter_test.go` fails on drift, so edit the originals and
+  copy). `SeedStarterCatalog` writes only missing files (smp start, `shared list`, `shared catalog`
+  except `path`/`init`), never when `HEARTH_SHARED_CATALOG` is set.
   Every catalog write goes through `editCatalog` (flock on `catalog.json.lock`) and `replaceFile`
   (temp + fsync + rename). The ordered parser reads one JSON value, so check `json.Valid` before
   rewriting a user's file.
@@ -420,7 +422,7 @@ restarter is still alive while it waits), and an HTTP shutdown logs `shutdown re
   the confirm says so and confirming anyway is an explicit override.
 - The shared view reads recipes from the local catalog (`hearth shared list`) and instances from a
   live smp or the local registry; it never spawns smp just to draw. Install uses an unbounded
-  request timeout. `shared list` does not fetch or rewrite `~/.hearth/shared/catalog.json`.
+  request timeout. `shared list` does not fetch or rewrite an existing `~/.hearth/shared/catalog.json`.
 - A `requiresRunning` URL (default) shows while its row is up *or* `succeeded` — a finished
   `readiness: exit` row has no process, so hiding its link after success read as "no URL
   registered". `url_visible` carries that rule; do not fold `Succeeded` into `is_up`, which also

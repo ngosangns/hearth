@@ -214,8 +214,10 @@ func runSharedInner(ctx context.Context, root string, args []string, io *Io, spa
 		}
 		printConnection(io, c.EnsurePayload(), flags.JSON, flags.Reveal)
 		return 0, nil
-	// The local catalog — readable without smp running. Nothing is fetched or written.
+	// The local catalog — readable without smp running. Nothing is fetched; only
+	// missing starter files are written.
 	case "list":
+		seedStarterCatalog(io)
 		path, err := shared.ResolveCatalogPath(shared.SharedRoot(), os.Getenv("HEARTH_SHARED_CATALOG"))
 		if err != nil {
 			return 0, failErr(ExitUnavailable, err.Error())

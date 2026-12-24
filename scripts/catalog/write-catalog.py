@@ -8,6 +8,7 @@ recorded hash is what smoke.sh verifies when it rewrites each artifact to a file
 
 import json
 import pathlib
+import shutil
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DIST = ROOT / "dist" / "catalog"
@@ -50,7 +51,7 @@ kafka = VERSIONS["KAFKA_VERSION"]
 document = {
     "version": 1,
     "_comment": (
-        "Shared-services registry served to smp daemons over HTTPS (see docs/shared-services.md). "
+        "Starter catalogue hearth copies to ~/.hearth/shared/catalog.json (see docs/shared-services.md). "
         "darwin-arm64 only. Every artifact is a script: the daemon runs scripts/catalog/pack.sh to build the "
         "tarball on demand (nothing is published as a release asset)."
     ),
@@ -188,3 +189,11 @@ manifest.write_text(
     + "\n"
 )
 print(f"wrote {manifest}")
+
+# The copy the binary embeds and seeds into ~/.hearth/shared (go/internal/shared/starter.go).
+STARTER = ROOT / "go" / "internal" / "shared" / "starter"
+shutil.rmtree(STARTER, ignore_errors=True)
+for rel in ["catalog.json", "scripts/catalog/MANIFEST", *("scripts/catalog/" + f for f in ["pack.sh", "package.sh", "versions.env", *payload])]:
+    (STARTER / rel).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / rel, STARTER / rel)
+print(f"wrote {STARTER}")

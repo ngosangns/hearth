@@ -24,6 +24,11 @@ func runSharedCatalog(io *Io, flags *Flags, rest []string) (int, error) {
 	if err != nil {
 		return 0, failErr(ExitUnavailable, err.Error())
 	}
+	// `path` only prints, and `init` asks for an empty file.
+	switch action {
+	case "validate", "get", "set", "remove":
+		seedStarterCatalog(io)
+	}
 	switch action {
 	case "path":
 		if len(rest) != 1 {
@@ -128,6 +133,14 @@ func runSharedCatalog(io *Io, flags *Flags, rest []string) (int, error) {
 		return 0, nil
 	default:
 		return 0, usageErr(catalogUsage)
+	}
+}
+
+// seedStarterCatalog fills in the starter files this machine lacks. A failure is
+// reported and the command goes on to read whatever is there.
+func seedStarterCatalog(io *Io) {
+	if err := shared.SeedStarterCatalog(shared.SharedRoot(), os.Getenv("HEARTH_SHARED_CATALOG")); err != nil {
+		errOut(io, "starter catalog: "+err.Error())
 	}
 }
 

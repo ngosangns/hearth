@@ -16,7 +16,7 @@ share one instance, different versions run side by side.
 | Topology | One global `smp` daemon; project daemons adopt via `ownership: external` |
 | Connection info | Via skill scripts (`shared-list`/`shared-status`/`shared-connection`) or CLI; not auto-injected into app env |
 | Lifecycle | On-demand start; never auto-stops; `hearth shared remove` is the only GC |
-| Recipe source | User-authored `~/.hearth/shared/catalog.json` (no remote fetch) |
+| Recipe source | The user's `~/.hearth/shared/catalog.json`, seeded once from the binary (no remote fetch) |
 | Provisioning | Per-project logical resources (e.g. `db_<hash>` + user) via recipe `provision` commands |
 | Yaml schema | Top-level `shared:` map; each entry generates an `external` service |
 | Install UX | Blocking attach; progress streams into the project's service log; smp-side `installing` install-state |
@@ -26,7 +26,8 @@ share one instance, different versions run side by side.
 
 ```
 ~/.hearth/shared/
-├── catalog.json                  # user-authored recipe catalog
+├── catalog.json                  # the user's recipe catalog
+├── scripts/catalog/              # packaging scripts the starter recipes run
 ├── registry.json                 # instances: port, dirs, recipe snapshot, attachments, install state
 ├── downloads/                    # tmp download/extract staging (quarantined on failure)
 ├── installs/<name>/<version>/    # extracted artifact, immutable once installed
@@ -48,14 +49,35 @@ through a catalog reload (`ReloadCatalog`) — the old-catalog-stop rule applies
 ## `catalog.json` (local catalog)
 
 The live catalog is the file `~/.hearth/shared/catalog.json`. `hearth shared list` and `hearth smp`
-read that file and do not fetch or rewrite it. `HEARTH_SHARED_CATALOG`, when set, is a filesystem
+read that file and do not fetch it. `HEARTH_SHARED_CATALOG`, when set, is a filesystem
 path that replaces it for that process. `http://`, `https://`, and `file://` are rejected, and
 `~/.hearth/shared/catalog-url` is not read. A missing or invalid file fails with the path to write.
-The repo-root `catalog.json` is the example `task catalog:write` regenerates. Its recipes run
-`scripts/catalog/pack.sh`, so to use them copy `catalog.json` **and** the `scripts/catalog/`
-directory into `~/.hearth/shared/`, keeping that layout (or set `HEARTH_SHARED_CATALOG` to the
-`catalog.json` of a checkout, in the environment that starts smp). Nothing in the binary is merged
-into the user's file.
+A relative `script` is read next to the catalog file.
+
+### Starter catalog
+
+The binary carries a copy of the repo-root `catalog.json` and `scripts/catalog/`. `hearth smp`,
+`shared list`, and `shared catalog validate|get|set|remove` write what is **missing** under
+`~/.hearth/shared/`, one file at a time. `catalog path` and `catalog init` write no starter file.
+
+| Machine | What happens |
+|---|---|
+| New | `catalog.json` and the scripts are written |
+| Has a catalog, lacks scripts (upgrade) | only the missing scripts are written |
+| Edited a recipe or a script | the file exists, so it is left as it is |
+| Removed a recipe, or all of them | the file exists, so nothing returns |
+| Damaged catalog | left as it is; reading it fails with its path |
+| Partly copied script folder | the missing files are added, the rest are kept |
+
+Consequences:
+
+- Nothing is merged. Recipes a later release adds do not appear in an existing catalog. To take the
+  whole starter again, move `catalog.json` and `scripts/` away and run `hearth shared list`.
+- A script is kept even when it is stale or was cut short. Delete it to get the shipped one back.
+- A deleted `catalog.json` or script is written again. To keep an empty catalog, keep the file
+  (`{"version": 1, "services": {}}`).
+- With `HEARTH_SHARED_CATALOG` set, nothing is written. A `scripts/` or `scripts/catalog/` that is a
+  symlink is not written into.
 
 `hearth shared catalog set` and `remove` lock `catalog.json.lock`, write a temporary file and
 rename it over the catalog, so a failed edit leaves the old file and two edits do not lose one.
@@ -165,8 +187,9 @@ The pipeline, from the repo root:
 
 - `task catalog:package` (`scripts/catalog/package.sh [service]`) — build the tarballs and their
   `.sha256` files into `dist/catalog/`.
-- `task catalog:write` (`scripts/catalog/write-catalog.py`) — regenerate `catalog.json` and
-  `scripts/catalog/MANIFEST` from those `.sha256` files. Re-run it after adding a payload file.
+- `task catalog:write` (`scripts/catalog/write-catalog.py`) — regenerate `catalog.json`,
+  `scripts/catalog/MANIFEST`, and the embedded copy in `go/internal/shared/starter/` from those
+  `.sha256` files. Re-run it after changing any script or payload file; a test fails on drift.
 - `task catalog:smoke` (`scripts/catalog/smoke.sh`) — attach every shipped service against the
   local tarballs under a throwaway `HOME`, and fail if `MANIFEST` is stale.
 
@@ -287,7 +310,8 @@ recipe's `provision` argv.
   if needed and prints the connection for `~/.hearth/shared`. The bearer `token` is masked unless
   `--reveal`. A client that needs the token for direct HTTP+SSE must pass `--reveal`. `--mask` is
   accepted and changes nothing. `--mask` together with `--reveal` is a usage error (exit 2).
-- `list [--json] [--mask] [--reveal]` — the local catalog (no daemon needed). Secrets in the
+- `list [--json] [--mask] [--reveal]` — the local catalog (no daemon needed; writes missing
+  starter files first). Secrets in the
   recipe document (`env`, `connection.env`, `KEY=value` argv, URL userinfo passwords) are masked
   unless `--reveal`. The Hearth window passes `--reveal` (`load_shared_board`). `--mask` is accepted
   and changes nothing. `--mask` together with `--reveal` is a usage error (exit 2). Text output is

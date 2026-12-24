@@ -41,6 +41,26 @@ func sharedSandbox(t *testing.T, config string) *sandbox {
 	return s
 }
 
+// A machine with no catalog gets the shipped one; what the user removes stays
+// removed.
+func TestSharedStarterCatalog(t *testing.T) {
+	s := newSandbox(t, "")
+	s.ok("shared list", "redis", "nginx")
+	s.ok("shared catalog validate")
+	script := filepath.Join(s.home, ".hearth", "shared", "scripts", "catalog", "pack.sh")
+	if _, err := os.Stat(script); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(script)
+	s.ok("shared catalog remove redis@8.2.10 --yes")
+	if out := s.ok("shared list", "nginx").all; strings.Contains(out, "redis") {
+		t.Fatalf("removed recipe came back: %s", out)
+	}
+	if _, err := os.Stat(script); err != nil {
+		t.Fatalf("missing script was not restored: %v", err)
+	}
+}
+
 func TestSharedCommands(t *testing.T) {
 	s := sharedSandbox(t, "")
 	s.ok("shared --help")

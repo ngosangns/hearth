@@ -437,14 +437,6 @@ func TestSharedCatalogEditsALocalFile(t *testing.T) {
 		t.Fatalf("help: %d out=%v err=%v", code, outLines, errLines)
 	}
 
-	code, outLines, errLines = runSharedCLI(t, root, "catalog", "remove", "postgres@16.4", "--yes")
-	if code != ExitFailed || len(outLines) != 0 || len(errLines) != 1 || !strings.Contains(errLines[0], path) {
-		t.Fatalf("remove missing: %d out=%v err=%v", code, outLines, errLines)
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatal("remove created a catalog file")
-	}
-
 	code, outLines, errLines = runSharedCLI(t, root, "catalog", "init")
 	if code != 0 || len(outLines) != 1 || outLines[0] != "created "+path {
 		t.Fatalf("init: %d out=%v err=%v", code, outLines, errLines)
@@ -1286,5 +1278,25 @@ func TestEnsureMaskAndRevealUsage(t *testing.T) {
 	}
 	if decodeObject(t, outLines[0])["error"].(map[string]any)["code"] != "usage" {
 		t.Fatal("shared ensure json mask+reveal was not a usage error")
+	}
+}
+
+func TestSharedCatalogSeedsNewMachine(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("HEARTH_SHARED_CATALOG", "")
+	root := t.TempDir()
+	path := filepath.Join(home, ".hearth", "shared", "catalog.json")
+
+	code, outLines, errLines := runSharedCLI(t, root, "list")
+	if code != 0 || len(errLines) != 0 || !strings.Contains(strings.Join(outLines, "\n"), "redis  ") {
+		t.Fatalf("first list: %d out=%v err=%v", code, outLines, errLines)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "scripts", "catalog", "pack.sh")); err != nil {
+		t.Fatal(err)
+	}
+	code, outLines, errLines = runSharedCLI(t, root, "catalog", "remove", "postgres@16.4", "--yes")
+	if code != ExitFailed || len(outLines) != 0 || len(errLines) != 1 || !strings.Contains(errLines[0], "not in the catalog") {
+		t.Fatalf("remove missing: %d out=%v err=%v", code, outLines, errLines)
 	}
 }

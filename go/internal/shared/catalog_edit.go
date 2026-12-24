@@ -37,15 +37,25 @@ func editCatalog(path string, edit func(path string) error) error {
 	} else if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return Errorf("shared catalog %s is a symlink to a missing file", path)
 	}
+	unlock, err := lockCatalog(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return edit(path)
+}
+
+// lockCatalog takes the exclusive lock next to the catalog at path, creating its
+// directory when needed.
+func lockCatalog(path string) (func(), error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return Errorf("could not create %s: %v", dir, err)
+		return nil, Errorf("could not create %s: %v", dir, err)
 	}
 	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return Errorf("could not lock shared catalog %s: %v", path, err)
+		return nil, Errorf("could not lock shared catalog %s: %v", path, err)
 	}
-	defer lock.Close() // closing releases the lock
 	for {
 		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
 		if err != syscall.EINTR {
@@ -53,9 +63,10 @@ func editCatalog(path string, edit func(path string) error) error {
 		}
 	}
 	if err != nil {
-		return Errorf("could not lock shared catalog %s: %v", path, err)
+		lock.Close()
+		return nil, Errorf("could not lock shared catalog %s: %v", path, err)
 	}
-	return edit(path)
+	return func() { lock.Close() }, nil // closing releases the lock
 }
 
 // InitCatalogFile writes an empty version-1 catalog when path is missing.
@@ -363,17 +374,16 @@ func writeCatalogDocument(path string, doc *omap.OMap) error {
 	if _, err := parseDocument(text); err != nil {
 		return Errorf("%s: %v", path, err)
 	}
-	if err := replaceFile(path, []byte(text)); err != nil {
+	if err := replaceFile(path, []byte(text), 0o600); err != nil {
 		return Errorf("could not write shared catalog %s: %v", path, err)
 	}
 	return nil
 }
 
 // replaceFile swaps in new content with a rename, after it is on disk. Any
-// failure leaves the old file. The old file's mode is kept; a new file is
-// private, since a recipe may carry passwords.
-func replaceFile(path string, content []byte) error {
-	mode := os.FileMode(0o600)
+// failure leaves the old file. The old file's mode is kept; a new file gets
+// mode (0600 for a catalog, since a recipe may carry passwords).
+func replaceFile(path string, content []byte, mode os.FileMode) error {
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
 	}
