@@ -14,7 +14,9 @@ Rules learned from bugs. Read the section for the area before changing it.
   `startIdentity`, so a reused pid never drags in an unrelated tree; it also covers the leader's own
   group (a double fork reparents to launchd but stays in the group) and any descendant the 200 ms
   `lastTree` sampler saw alive with the same `lstart` (how a `setsid` escapee is stopped). A leader
-  exiting on its own reaps leftover children the same way.
+  exiting on its own reaps leftover children the same way, and also searches the group it led
+  (`reapLeftovers`): a child forked after the last sample is found only there. Not for a
+  `readiness: exit` command or an `external` trigger, which may leave work running on purpose.
 - Helper commands (`runCommand`, builds, `outputWithTimeout` in `internal/shared`) end when the
   leader exits **and** the pipes close. A pipe still open one second later is a leftover child:
   SIGKILL the group. The guard stays armed until then (`captureCommand`'s 5s timeout kills the group
@@ -117,6 +119,8 @@ Rules learned from bugs. Read the section for the area before changing it.
   moved aside, never overwritten. Lock claiming is serialized by a flock on `claim.lock`.
 - Operations on one service run in acceptance order and once per `requestId` (check and insert under
   one lock).
+- smp's catalog is rebuilt from the registry under the catalog reload lock, and registry reads are
+  copies: two projects attach at the same time.
 - A change to these paths runs `task formal` ([formal/README.md](../formal/README.md): invariants, models, gaps).
 
 **Logging**

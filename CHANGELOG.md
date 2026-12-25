@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed:** a service that crashed right after starting a child process could leave that child running (and holding its port) while `stop` reported success.
+- **Fixed:** attaching two different shared services at the same moment could drop and stop one of them, and reading the shared list during an attach could end the shared daemon.
+
 ## 0.30.1
 
 - **Fixed:** the window app looked for some of its icons in a folder that only exists on the Mac that built it, and carried that Mac's file paths. Its icons are now part of the app and the paths are gone.

@@ -194,7 +194,19 @@ func (w *world) step(rng *rand.Rand) {
 		err = w.sup.Status(id)
 	case "crash":
 		if wasLive {
+			// Sometimes the server forks and dies before any tree sample.
+			var child int64
+			if record := w.process.recordOf(before); record.Pgid == before && rng.IntN(2) == 0 {
+				child = w.process.forkInGroup(before)
+				w.trace = append(w.trace, "fork-then-crash")
+			}
 			w.process.killExternally(before, int32(rng.IntN(2)))
+			for deadline := time.Now().Add(2 * time.Second); child != 0 && w.process.isAlive(child) && time.Now().Before(deadline); {
+				time.Sleep(5 * time.Millisecond)
+			}
+			if child != 0 && w.process.isAlive(child) {
+				w.fail("%s crashed and left pid %d of its group running", id, child)
+			}
 		}
 	case "fork":
 		if wasLive {
@@ -254,4 +266,10 @@ func TestModelRandomLifecycles(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (f *fakeProcAdapter) recordOf(pid int64) PosixProcessRecord {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.state.alive[pid]
 }

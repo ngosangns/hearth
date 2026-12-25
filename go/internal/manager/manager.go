@@ -329,6 +329,13 @@ func (m *HearthManager) lifecycleGeneration(serviceID string) uint64 {
 func (m *HearthManager) ReloadCatalog(next catalog.ServiceCatalog) (*ReloadOutcome, error) {
 	m.catalogReloadSerial.Lock()
 	defer m.catalogReloadSerial.Unlock()
+	return m.reloadCatalogLocked(next)
+}
+
+// reloadCatalogLocked is ReloadCatalog for a caller that holds
+// catalogReloadSerial, so what it built next from cannot be overtaken by a
+// later reload.
+func (m *HearthManager) reloadCatalogLocked(next catalog.ServiceCatalog) (*ReloadOutcome, error) {
 	if m.closing.Load() {
 		return nil, &ReloadError{Kind: ReloadClosing}
 	}

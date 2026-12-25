@@ -5,6 +5,7 @@ package shared
 
 import (
 	"encoding/json"
+	"maps"
 	"path/filepath"
 	"sync"
 
@@ -108,7 +109,7 @@ func (r *SharedRegistry) List() []SharedInstance {
 	defer r.mu.Unlock()
 	out := make([]SharedInstance, 0, len(r.data.Instances))
 	for _, inst := range r.data.Instances {
-		out = append(out, inst)
+		out = append(out, inst.snapshot())
 	}
 	return out
 }
@@ -117,10 +118,17 @@ func (r *SharedRegistry) Get(id string) *SharedInstance {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if inst, ok := r.data.Instances[id]; ok {
-		copy := inst
+		copy := inst.snapshot()
 		return &copy
 	}
 	return nil
+}
+
+// snapshot copies Attachments, the one field Update changes in place: a reader
+// outside the mutex must not share it.
+func (i SharedInstance) snapshot() SharedInstance {
+	i.Attachments = maps.Clone(i.Attachments)
+	return i
 }
 
 // Update mutates + persists atomically. The closure runs under the registry

@@ -4,7 +4,10 @@ package supervisor
 
 import (
 	"github.com/ngosangns/hearth/go/internal/catalog"
+	"github.com/ngosangns/hearth/go/internal/state"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -131,5 +134,50 @@ func TestRegressionCommandFasterThanIdentitySettle(t *testing.T) {
 		if time.Since(started) > 5*time.Second {
 			t.Fatalf("%+v: took %s", c.command, time.Since(started))
 		}
+	}
+}
+
+// A server that forks and dies at once must not leave the child behind: the
+// row turns failed and a later stop reports success, so nothing else would.
+func TestRegressionCrashLeavesGroupChild(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child")
+	service := argvVerified("x", catalog.ReadinessSpec{Kind: "process"})
+	service.Profiles.Run.Command.Command = catalog.CommandSpec{Argv: []string{"sh", "-c",
+		"sleep 1; sleep 304 >/dev/null 2>&1 & echo $! > " + pidFile + "; exit 1"}}
+	host := newFakeHost(oneServiceCatalog(service))
+	s := NewProcessSupervisor(host, DefaultSupervisorOptions(dir, dir, nil))
+	if err := s.Start("x", nil); err != nil {
+		t.Fatal(err)
+	}
+	var child int
+	defer func() {
+		if child > 1 {
+			_ = syscall.Kill(child, syscall.SIGKILL)
+		}
+	}()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if text, err := os.ReadFile(pidFile); err == nil {
+			child, _ = strconv.Atoi(strings.TrimSpace(string(text)))
+		}
+		if st := host.stateOf("x"); child > 1 && st.ActualState == state.ActualFailed && syscall.Kill(child, 0) != nil {
+			return
+		}
+	}
+	t.Fatalf("child %d of the crashed service is still running (row %s)", child, host.stateOf("x").ActualState)
+}
+
+// Once a group is empty its number can be taken by another program. A process
+// with that number and another start time means the group is not ours.
+func TestRegressionReusedGroupNumberUntouched(t *testing.T) {
+	process := newFakeProcAdapter()
+	host := newFakeHost(oneServiceCatalog(argvVerified("x", catalog.ReadinessSpec{Kind: "process"})))
+	s := NewProcessSupervisor(host, SupervisorOptions{Process: process, Clock: newFakeClock(), TerminationGraceMs: 20, ReadinessBackoffMs: 5})
+	process.insertAlive(4242, "stranger", "started-later")
+	child := process.forkInGroup(4242)
+	identity := posixIdentity("instance-1", "x", 1, "now", 4242, 4242, "started-first", "x")
+	s.reapLeftovers(nil, *identity)
+	if !process.isAlive(4242) || !process.isAlive(child) {
+		t.Fatal("a group that took over the number was signalled")
 	}
 }
