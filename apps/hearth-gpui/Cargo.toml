@@ -16,7 +16,7 @@ devtools = ["ns-ui/devtools"]
 [dependencies]
 gpui = "=0.3.0"
 gpui-kit = "=1.1.0"
-ns-ui = { git = "https://github.com/ngosangns/ns-gpui", rev = "11e3cba8a03e84ff87d3b001e373ab479bd5a95a" }
+ns-ui = { git = "https://github.com/ngosangns/ns-gpui", rev = "8add055758e0c82bacbb7c9055e6b464c62b2a4c" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
