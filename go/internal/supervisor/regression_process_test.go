@@ -166,3 +166,18 @@ func TestRegressionCrashLeavesGroupChild(t *testing.T) {
 	}
 	t.Fatalf("child %d of the crashed service is still running (row %s)", child, host.stateOf("x").ActualState)
 }
+
+// Once a group is empty its number can be taken by another program. A process
+// with that number and another start time means the group is not ours.
+func TestRegressionReusedGroupNumberUntouched(t *testing.T) {
+	process := newFakeProcAdapter()
+	host := newFakeHost(oneServiceCatalog(argvVerified("x", catalog.ReadinessSpec{Kind: "process"})))
+	s := NewProcessSupervisor(host, SupervisorOptions{Process: process, Clock: newFakeClock(), TerminationGraceMs: 20, ReadinessBackoffMs: 5})
+	process.insertAlive(4242, "stranger", "started-later")
+	child := process.forkInGroup(4242)
+	identity := posixIdentity("instance-1", "x", 1, "now", 4242, 4242, "started-first", "x")
+	s.reapLeftovers(nil, *identity)
+	if !process.isAlive(4242) || !process.isAlive(child) {
+		t.Fatal("a group that took over the number was signalled")
+	}
+}
