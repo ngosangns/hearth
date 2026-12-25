@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.30.1
+
+- **Fixed:** the window app looked for some of its icons in a folder that only exists on the Mac that built it, and carried that Mac's file paths. Its icons are now part of the app and the paths are gone.
+
 ## 0.29.0
 
 - **Changed:** the shared-service catalogue is now your own file, `~/.hearth/shared/catalog.json`. Nothing is fetched from GitHub. `HEARTH_SHARED_CATALOG_URL` and `catalog-url` are no longer read; `HEARTH_SHARED_CATALOG` takes a file path. A file the old version cached there is used as it is.
