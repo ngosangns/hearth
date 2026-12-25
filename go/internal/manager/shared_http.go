@@ -379,11 +379,16 @@ func (m *HearthManager) postSharedRemove(w http.ResponseWriter, r *http.Request,
 // ReloadCatalog handles stopping removed-but-active services with the old
 // catalog, so this is the only mutation path for smp's service set.
 func (m *HearthManager) syncCatalog(ctx *shared.Context) error {
+	// The registry is read under the reload lock. Reading it first let a rebuild
+	// for one instance swap in a catalog without another instance registered
+	// meanwhile, which stopped that instance.
+	m.catalogReloadSerial.Lock()
+	defer m.catalogReloadSerial.Unlock()
 	cat, err := shared.SynthesizeCatalog(ctx.Root, ctx.Registry.List())
 	if err != nil {
 		return err
 	}
-	if _, err := m.ReloadCatalog(*cat); err != nil {
+	if _, err := m.reloadCatalogLocked(*cat); err != nil {
 		return &shared.SharedError{Message: err.Error()}
 	}
 	return nil
