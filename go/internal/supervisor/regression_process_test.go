@@ -4,7 +4,10 @@ package supervisor
 
 import (
 	"github.com/ngosangns/hearth/go/internal/catalog"
+	"github.com/ngosangns/hearth/go/internal/state"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -132,4 +135,34 @@ func TestRegressionCommandFasterThanIdentitySettle(t *testing.T) {
 			t.Fatalf("%+v: took %s", c.command, time.Since(started))
 		}
 	}
+}
+
+// A server that forks and dies at once must not leave the child behind: the
+// row turns failed and a later stop reports success, so nothing else would.
+func TestRegressionCrashLeavesGroupChild(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child")
+	service := argvVerified("x", catalog.ReadinessSpec{Kind: "process"})
+	service.Profiles.Run.Command.Command = catalog.CommandSpec{Argv: []string{"sh", "-c",
+		"sleep 1; sleep 304 >/dev/null 2>&1 & echo $! > " + pidFile + "; exit 1"}}
+	host := newFakeHost(oneServiceCatalog(service))
+	s := NewProcessSupervisor(host, DefaultSupervisorOptions(dir, dir, nil))
+	if err := s.Start("x", nil); err != nil {
+		t.Fatal(err)
+	}
+	var child int
+	defer func() {
+		if child > 1 {
+			_ = syscall.Kill(child, syscall.SIGKILL)
+		}
+	}()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if text, err := os.ReadFile(pidFile); err == nil {
+			child, _ = strconv.Atoi(strings.TrimSpace(string(text)))
+		}
+		if st := host.stateOf("x"); child > 1 && st.ActualState == state.ActualFailed && syscall.Kill(child, 0) != nil {
+			return
+		}
+	}
+	t.Fatalf("child %d of the crashed service is still running (row %s)", child, host.stateOf("x").ActualState)
 }

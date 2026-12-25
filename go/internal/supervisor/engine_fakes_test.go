@@ -245,6 +245,18 @@ func (f *fakeProcAdapter) killExternally(pid int64, code int32) {
 	}
 }
 
+func (f *fakeProcAdapter) GroupMembers(pgid int64) ([]ProcessTreeEntry, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var members []ProcessTreeEntry
+	for pid, record := range f.state.alive {
+		if record.Pgid == pgid {
+			members = append(members, ProcessTreeEntry{Pid: pid, Pgid: pgid, StartIdentity: record.StartIdentity})
+		}
+	}
+	return members, true
+}
+
 // forkIntoOwnGroup simulates `air` handing its built server its own process group: a live child
 // of `parent` whose pgid is its own pid, so signalling only the parent's group leaves it running.
 func (f *fakeProcAdapter) forkIntoOwnGroup(parent int64) int64 {

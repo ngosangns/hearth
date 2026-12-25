@@ -688,6 +688,21 @@ func (s *ProcessSupervisor) terminatePosixTree(pid int64, startIdentity string, 
 	}
 }
 
+// reapLeftovers ends what an exited leader left behind: the descendants the
+// sampler saw, and whatever is still in the group the leader led. A child
+// forked between the last sample and the exit is only found the second way.
+// The command of an exit job or an external trigger may leave work running on
+// purpose, so their groups are not searched.
+func (s *ProcessSupervisor) reapLeftovers(tree []ProcessTreeEntry, identity state.ProcessIdentity) {
+	definition := definitionFor(s.host.Catalog(), identity.ServiceID)
+	profile, err := profileFor(s.host.Catalog(), identity.ServiceID)
+	external := definition != nil && definition.Ownership != nil && *definition.Ownership == catalog.OwnershipExternal
+	if err == nil && !profile.Readiness.IsExit() && !external {
+		tree = append(tree, s.lateGroupMembers(tree, identity.PidValue(), identity.StartIdentityValue(), identity.PgidValue())...)
+	}
+	s.reapSecondaryGroups(tree, identity.PgidValue())
+}
+
 func (s *ProcessSupervisor) reapSecondaryGroups(tree []ProcessTreeEntry, leaderPgid int64) {
 	if len(tree) == 0 {
 		return
@@ -777,7 +792,7 @@ func (s *ProcessSupervisor) trackSpawned(serviceID string, command catalog.Servi
 		a.exitCode.Store(code)
 		a.exited.Store(true)
 		if !identity.IsDocker() {
-			s.reapSecondaryGroups(tree, identity.PgidValue())
+			s.reapLeftovers(tree, identity)
 		}
 		s.onExit(serviceID, generation, token, code)
 	}()
@@ -848,7 +863,7 @@ func (s *ProcessSupervisor) finishAdopted(serviceID string, identity state.Proce
 	a.exitCode.Store(-1)
 	a.exited.Store(true)
 	if !identity.IsDocker() {
-		s.reapSecondaryGroups(tree, identity.PgidValue())
+		s.reapLeftovers(tree, identity)
 	}
 	if profile, err := profileFor(s.host.Catalog(), serviceID); err == nil && profile.Readiness.IsExit() {
 		s.queues.Run(serviceID, func() { s.finishAdoptedJob(serviceID, generation, token) })
