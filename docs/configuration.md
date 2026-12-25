@@ -107,7 +107,8 @@ services:
 (`<runtimeDir>/data/<service>`), `{port}`/`{port2}…` (declared `ports:`, else the tcp readiness
 port for `{port}`), `{serviceId}` and `{projectRoot}` render into run/stop/build/preparation
 commands, env values, readiness and urls at load time. The install runs once per version, before
-preparation and build; an `external` or run-less service cannot declare an `artifact:`.
+preparation and build; an `external` or run-less service cannot declare an `artifact:`. The service id and the artifact
+`version` are folder names, so neither may be `.`, `..` or contain a path separator.
 
 A `shared:` block registers machine-global singletons (postgres, redis, …) installed on the host
 under `~/.hearth/shared` and run by a separate global daemon (`hearth smp`). Every repo that

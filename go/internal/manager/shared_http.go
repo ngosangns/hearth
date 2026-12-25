@@ -76,6 +76,12 @@ func parseInstanceID(value any) (string, string, *ManagerHttpError) {
 	if name == "" || version == "" || strings.Contains(version, "@") {
 		return "", "", newHTTPError(http.StatusBadRequest, "invalid_service", "service must be <name>@<version>")
 	}
+	// Both are folder names under smp's root; install moves and remove deletes them.
+	for _, part := range []string{name, version} {
+		if part == "." || part == ".." || strings.ContainsAny(part, `/\`) {
+			return "", "", newHTTPError(http.StatusBadRequest, "invalid_service", "name and version may not be '.', '..' or contain a path separator")
+		}
+	}
 	return name, version, nil
 }
 
