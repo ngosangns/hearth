@@ -12,6 +12,8 @@ mod logbuf;
 mod logpane;
 #[cfg(feature = "devtools")]
 mod perf;
+#[cfg(test)]
+mod screen_tests;
 mod store;
 mod views;
 
@@ -1751,7 +1753,8 @@ impl HearthWindow {
                         }
                     }
                     Err(mpsc::TryRecvError::Empty) => {
-                        cx.background_spawn(async { thread::sleep(Duration::from_millis(100)) })
+                        cx.background_executor()
+                            .timer(Duration::from_millis(100))
                             .await;
                     }
                     Err(mpsc::TryRecvError::Disconnected) => break,
@@ -1815,10 +1818,10 @@ impl HearthWindow {
         let watch = self.log_watch;
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_spawn(async {
-                    std::thread::sleep(std::time::Duration::from_millis(500))
-                })
-                .await;
+                // A timer, not a sleeping pool thread.
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
                 let keep = this.update(cx, |this, cx| {
                     #[cfg(feature = "devtools")]
                     if perf::driving() {
