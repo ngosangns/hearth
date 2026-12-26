@@ -35,20 +35,24 @@ func TestModelEventStream(t *testing.T) {
 	defer cancel()
 
 	last := m.Events().Publish("test.first", nil).Sequence
-	published := make(chan uint64, 1)
+	// Bursts below, at and above the queue of 64 frames. The target is known
+	// before they start, so a follower that has caught up does not wait for more.
+	sizes := []int{1, 5, 63, 64, 65, 300}
+	const bursts = 40
+	target := last
+	for burst := range bursts {
+		target += uint64(sizes[burst%len(sizes)])
+	}
 	go func() {
-		var latest uint64
-		for burst := range 40 {
-			// Bursts below, at and above the queue of 64 frames.
-			for range []int{1, 5, 63, 64, 65, 300}[burst%6] {
-				latest = m.Events().Publish("test.event", nil).Sequence
+		for burst := range bursts {
+			for range sizes[burst%len(sizes)] {
+				m.Events().Publish("test.event", nil)
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
-		published <- latest
 	}()
 
-	cursor, resets, target := last, 0, uint64(0)
+	cursor, resets := last, 0
 	expectSnapshot := false
 	for event := range c.Watch(ctx, &cursor, nil) {
 		switch event.Kind {
@@ -69,17 +73,8 @@ func TestModelEventStream(t *testing.T) {
 			}
 			cursor = event.Manager.Sequence
 		}
-		if target == 0 {
-			select {
-			case target = <-published:
-			default:
-			}
-		}
-		if target != 0 && cursor >= target {
+		if cursor >= target {
 			return
-		}
-		if target != 0 && ctx.Err() != nil {
-			break
 		}
 	}
 	t.Fatalf("stopped at %d of %d after %d resets", cursor, target, resets)
