@@ -5,9 +5,11 @@ package configfile
 
 import (
 	"fmt"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/ngosangns/hearth/go/internal/catalog"
@@ -731,8 +733,10 @@ func parseHumantime(s string) (uint64, bool) {
 		if start == i {
 			return 0, false
 		}
-		var n uint64
-		fmt.Sscanf(s[start:i], "%d", &n)
+		n, err := strconv.ParseUint(s[start:i], 10, 64)
+		if err != nil {
+			return 0, false
+		}
 		unitStart := i
 		for i < len(s) && (s[i] < '0' || s[i] > '9') && s[i] != ' ' {
 			i++
@@ -757,7 +761,12 @@ func parseHumantime(s string) (uint64, bool) {
 		default:
 			return 0, false
 		}
-		total += n * mult
+		high, part := bits.Mul64(n, mult)
+		sum, carry := bits.Add64(total, part, 0)
+		if high != 0 || carry != 0 {
+			return 0, false
+		}
+		total = sum
 		sawAny = true
 		// consume a single space between components ("1m 30s")
 		for i < len(s) && s[i] == ' ' {
