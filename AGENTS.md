@@ -71,8 +71,8 @@ Apple silicon Mac, adds `Hearth.app` and publishes it. `install.sh` and `hearth 
 `VERSION`, stamped with `-X main.version=`. Hands-off publishing is `.github/workflows/publish.yml`
 (`workflow_dispatch`): bumps `VERSION`, pushes a `release v*` commit to main, calls `ci.yml` on that
 sha, then pushes the `v` tag — self-contained because a `GITHUB_TOKEN` push fires no push events. An
-existing tag is republished only while its release is a draft; equal/lower versions are refused. The bump uses `RELEASE_TOKEN` when
-present (a PAT pushes to protected `main`), else `GITHUB_TOKEN`.
+existing tag is republished only while its release is a draft; equal/lower versions are refused. The bump uses the
+built-in `GITHUB_TOKEN`.
 
 `ProtocolVersion` (`go/internal/state/state.go`) is the protocol-compatibility signal; a bump is
 breaking for every client. It is **3** since `readiness: { kind: log }` and per-service `restart:` landed.
