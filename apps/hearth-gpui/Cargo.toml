@@ -20,6 +20,10 @@ ns-ui = { git = "https://github.com/ngosangns/ns-gpui", rev = "53356c7e71e8e7d8d
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+[dev-dependencies]
+# The window in a test context (src/screen_tests.rs).
+gpui = { version = "=0.3.0", features = ["test-support"] }
+
 [workspace]
 resolver = "3"
 

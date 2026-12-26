@@ -33,7 +33,10 @@ Window development builds: `task dev:build|dev:run|dev:test` (`scripts/dev-cargo
 From `go/`: `go test ./...`, `go vet ./...`, `gofmt -l .` (empty); `task test` / `task clippy` /
 `task ci` from the root, `task formal` for the
 models, race-detector properties and fuzzing, `task uat` / `task gate` for the recorded UAT bots
-(`bots/README.md`). A new command or window flow gets a UAT scenario. The suite needs `nc`, `ps`, `lsof`, `sh`; not Docker or Tailscale.
+(`bots/README.md`). A new command or window flow gets a UAT scenario. `task coverage` fails below
+`go/coverage-floor` (CI runs it). Window screens are tested in `apps/hearth-gpui/src/screen_tests.rs`
+against a fake `hearth`; a background loop there must wait on the GPUI timer, never `thread::sleep`
+(the test scheduler never settles). The suite needs `nc`, `ps`, `lsof`, `sh`; not Docker or Tailscale.
 
 A test that boots a `HearthManager` in-process must hold
 `defer (&manager.StopServicesOnDrop{Manager: m}).Stop()` for its whole body: `m.Close()` is a

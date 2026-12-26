@@ -37,6 +37,11 @@ tasks:
     cmds:
       - node bots/run-bot.mjs --role uat
 
+  coverage:
+    desc: Go coverage (package tests + UAT binary) against go/coverage-floor
+    cmds:
+      - scripts/coverage.sh {{.CLI_ARGS}}
+
   gate:
     desc: Every check bot (Go, formal, UAT, window)
     cmds:
