@@ -54,14 +54,15 @@ before the swap, previous file kept one generation. A running daemon keeps its o
 current executable that is not that symlink's regular file or one already in the versioned dir,
 anything but darwin-arm64, an equal version unless `--force`; never downgrades.
 
-**Release.** CI (`.github/workflows/ci.yml`), `workflow_call`-able with an optional `ref`, runs Go
+**Release.** `task release -- X.Y.Z` does all of it (`scripts/release.sh`: Publish workflow, then ns-gpui's
+`release-app.sh` adds the window to the draft and publishes). CI (`.github/workflows/ci.yml`), `workflow_call`-able with an optional `ref`, runs Go
 build + test + vet + gofmt, formal and UAT on `ubuntu-latest`, and Go tests + UAT once more on
 `macos-15-intel` (the one macOS job, which also builds and checks the release asset without
 publishing it; keep code and tests portable to linux). A `v*.*.*` tag runs CI; a
 successful tag run triggers `.github/workflows/release.yml` (`workflow_run`, so a red tag never
 publishes; tag/sha from `github.event.workflow_run`) on `macos-15-intel` (`timeout-minutes:
 60`; the hosted arm64 label often went unacquired), which cross-compiles darwin-arm64, ad-hoc
-`codesign`s, checks, and `gh release create --generate-notes` via
+`codesign`s, checks, and `gh release create` (notes: the version's `CHANGELOG.md` section, then `--generate-notes`) via
 `.github/actions/release-asset` (idempotent, `--clobber`, Go `1.27.x` pinned there). The action is
 read from the tagged commit, so the workflows also set `GOOS`/`GOARCH` on the job — keep that
 while pre-hosted tags can be republished. CI leaves the release a draft; `../ns-gpui/scripts/release-app.sh hearth vX.Y.Z --publish`, run on an

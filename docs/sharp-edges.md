@@ -113,12 +113,17 @@ Rules learned from bugs. Read the section for the area before changing it.
 - A stop must reach a start that will never finish by itself: `RequestStop` (before the operation is
   queued) cancels the start's token, and a reload `Retire`s ids so nothing restarts what it removes.
   Never block reconcile or a queue on a process's lifetime.
+- A process is not the service's because it shares the group: an adopted `server | reader` leads the
+  user's pipeline. `ForeignGroupMembers` (started by a live process outside the group, same session)
+  stay out of the tree, and their group is never signalled whole.
 - Signal a whole process group only when the tree contains its leader; otherwise signal members one
   by one. A failed stop restores the running row and re-arms its watchers, never leaves `stopping`.
 - A daemon bootstrap settles rows left in flight with no identity; an unreadable `state.json` is
   moved aside, never overwritten. Lock claiming is serialized by a flock on `claim.lock`.
 - Operations on one service run in acceptance order and once per `requestId` (check and insert under
   one lock).
+- A folder that is deleted or moved aside must pass `paths.Contains`: names in `registry.json` and
+  links under the root are input, not only the HTTP route.
 - smp's catalog is rebuilt from the registry under the catalog reload lock, and registry reads are
   copies: two projects attach at the same time.
 - A change to these paths runs `task formal` ([formal/README.md](../formal/README.md): invariants, models, gaps).
@@ -342,7 +347,8 @@ restarter is still alive while it waits), and an HTTP shutdown logs `shutdown re
   refresh never `ensure`s.
 - The folder list is `~/Library/Application Support/HearthApp/workspaces.json` (`{ id, path,
   trusted, addedAt }`); `HEARTH_WORKSPACE_FILE` overrides it. `hearth workspaces list` reads it
-  without creating it — a missing file is empty.
+  without creating it — a missing file is empty, a dangling link is not. Change it only through
+  `store::add|trust|remove`, which hold `workspaces.json.lock` from read to rename.
 - The window is stock GPUI Kit (gpui 0.3, `gpui-kit` 1.1) plus `ns-ui`: screens in `views.rs`,
   the log in `ns_ui::LogView` behind `logpane.rs`. Use Kit components and the theme's colours,
   radius and fonts; no restyled copies. A failure is an inline `Alert` that stays until dismissed
