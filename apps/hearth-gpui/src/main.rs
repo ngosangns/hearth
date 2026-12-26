@@ -31,7 +31,9 @@ use catalog::{
     Catalog, CatalogStamps, ServiceGroup, expand, offline_ids, service_groups_hiding,
     should_reload_catalog, touches_shared, visible_groups,
 };
-use gpui::{AnyWindowHandle, Context, Entity, SharedString, Subscription, Window, prelude::*};
+use gpui::{
+    AnyWindowHandle, ClipboardItem, Context, Entity, SharedString, Subscription, Window, prelude::*,
+};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::command::CommandState;
 use gpui_kit::component::notification::Notification;
@@ -1917,7 +1919,8 @@ impl HearthWindow {
         };
         if text.is_empty() {
             self.message("The log is empty.", cx);
-        } else if ns_ui::copy_text(&text) {
+        } else {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
             self.message(
                 if all {
                     "Copied the log."
@@ -1926,8 +1929,6 @@ impl HearthWindow {
                 },
                 cx,
             );
-        } else {
-            self.warning("Could not copy the log.", cx);
         }
     }
 

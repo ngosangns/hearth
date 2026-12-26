@@ -1,6 +1,7 @@
 //! `workspaces.json`: `{ id, path, trusted, addedAt }`. New folders start untrusted.
 //! Adding a path that is already listed returns that row.
 
+use jiff::Timestamp;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -191,23 +192,13 @@ fn added_now() -> String {
     format_unix(secs)
 }
 
-fn format_unix(mut secs: u64) -> String {
-    let days = secs / 86_400;
-    secs %= 86_400;
-    let hour = secs / 3600;
-    let minute = (secs % 3600) / 60;
-    let second = secs % 60;
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { y + 1 } else { y };
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+/// `2026-10-21T18:20:00Z`.
+fn format_unix(secs: u64) -> String {
+    i64::try_from(secs)
+        .ok()
+        .and_then(|secs| Timestamp::from_second(secs).ok())
+        .unwrap_or(Timestamp::MAX)
+        .to_string()
 }
 
 fn new_id() -> String {
