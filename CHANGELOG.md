@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed:** `logs` of a service whose name has non-English letters (for example `máy-chủ`) failed with "log follow lost manager connection", in the terminal and so in the window.
 - **Fixed:** a service that crashed right after starting a child process could leave that child running (and holding its port) while `stop` reported success.
 - **Fixed:** attaching two different shared services at the same moment could drop and stop one of them, and reading the shared list during an attach could end the shared daemon.
 - **Fixed:** a shared-catalog name or version of `..` (or with a slash), or an `artifact.version` like it, was used as a folder name: installing moved the folder above aside, and `shared remove` deleted it. Such names are now refused.
