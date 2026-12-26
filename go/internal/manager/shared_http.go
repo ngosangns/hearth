@@ -17,6 +17,7 @@ import (
 
 	"github.com/ngosangns/hearth/go/internal/catalog"
 	"github.com/ngosangns/hearth/go/internal/fileio"
+	"github.com/ngosangns/hearth/go/internal/paths"
 	"github.com/ngosangns/hearth/go/internal/render"
 	"github.com/ngosangns/hearth/go/internal/shared"
 	"github.com/ngosangns/hearth/go/internal/state"
@@ -78,7 +79,7 @@ func parseInstanceID(value any) (string, string, *ManagerHttpError) {
 	}
 	// Both are folder names under smp's root; install moves and remove deletes them.
 	for _, part := range []string{name, version} {
-		if part == "." || part == ".." || strings.ContainsAny(part, `/\`) {
+		if !paths.IsFolderName(part) {
 			return "", "", newHTTPError(http.StatusBadRequest, "invalid_service", "name and version may not be '.', '..' or contain a path separator")
 		}
 	}
@@ -358,6 +359,10 @@ func (m *HearthManager) postSharedRemove(w http.ResponseWriter, r *http.Request,
 			id, len(projects), strings.Join(projects, ", "))))
 		return
 	}
+	if err := instance.CheckFolders(ctx.Root, id); err != nil {
+		writeHTTPError(w, newHTTPError(http.StatusConflict, "unsafe_folder", err.Error()))
+		return
+	}
 	if err := m.supervisor.Stop(id, nil); err != nil {
 		writeHTTPError(w, sharedErr(&shared.SharedError{Message: err.Error()}))
 		return
@@ -505,6 +510,10 @@ func (m *HearthManager) ensureRegisteredAndInstalled(ctx *shared.Context, name, 
 		instance = ctx.Registry.Get(id)
 	}
 
+	if instance.ID() != id {
+		return nil, newHTTPError(http.StatusConflict, "unsafe_folder", "the saved entry for "+id+" names "+instance.ID()+"; fix registry.json by hand")
+	}
+
 	if isInstalled(ctx, instance) {
 		if instance.InstallState != shared.InstallInstalled {
 			if herr := setInstallState(ctx, id, shared.InstallInstalled, nil); herr != nil {
@@ -556,7 +565,7 @@ func ensureInstalled(ctx *shared.Context, instance *shared.SharedInstance, onPro
 	if !ok {
 		return &shared.SharedError{Message: instance.ID() + ": no artifact for " + shared.SharedArtifactPlatform}
 	}
-	installer := &shared.TarballInstaller{DownloadsDir: ctx.DownloadsDir(), CatalogURL: ctx.CatalogURL}
+	installer := &shared.TarballInstaller{DownloadsDir: ctx.DownloadsDir(), CatalogURL: ctx.CatalogURL, Root: ctx.Root}
 	_, err := installer.Install(
 		instance.ID(),
 		instance.InstallDir(ctx.Root),

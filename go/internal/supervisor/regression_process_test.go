@@ -181,3 +181,84 @@ func TestRegressionReusedGroupNumberUntouched(t *testing.T) {
 		t.Fatal("a group that took over the number was signalled")
 	}
 }
+
+// shellPipeline runs `server | reader` as an interactive shell does: one group
+// led by the server, both started by the shell. It returns the two pids.
+func shellPipeline(t *testing.T) (server, reader int64) {
+	t.Helper()
+	cmd := exec.Command("bash", "-c", "set -m; sleep 311 | sleep 312 & jobs -p; wait")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 64)
+	n, err := out.Read(buf)
+	t.Cleanup(func() {
+		if server > 1 {
+			_ = syscall.Kill(-int(server), syscall.SIGKILL)
+		}
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, _ = strconv.ParseInt(strings.TrimSpace(string(buf[:n])), 10, 64)
+	if server <= 1 {
+		t.Fatalf("no pipeline: %q", buf[:n])
+	}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		_, stdout := captureCommand([]string{"ps", "-Ao", "pid=,ppid=,pgid=,lstart="})
+		for _, row := range ParsePsTreeRows(stdout) {
+			if row.Pgid == server && row.Pid != server {
+				return server, row.Pid
+			}
+		}
+	}
+	t.Fatal("the pipeline has no second process")
+	return
+}
+
+func alivePID(pid int64) bool {
+	o, err := observedSystemProcessWithCommand(pid)
+	return err == nil && o != nil && !strings.Contains(o.commandLine, "<defunct>") && !strings.HasPrefix(o.commandLine, "(")
+}
+
+// A server the user started in a shell pipeline leads the pipeline's group. The
+// other half of the pipeline is the user's: neither the end of an adopted
+// server nor a stop of it may signal that.
+func TestRegressionPipelineNeighbourUntouched(t *testing.T) {
+	for _, how := range []string{"exit", "stop"} {
+		t.Run(how, func(t *testing.T) {
+			server, reader := shellPipeline(t)
+			observed, err := observedSystemProcess(server)
+			if err != nil || observed == nil || observed.Record.Posix == nil {
+				t.Fatal("no server", err)
+			}
+			record := observed.Record.Posix
+			host := newFakeHost(oneServiceCatalog(argvVerified("x", catalog.ReadinessSpec{Kind: "process"})))
+			options := DefaultSupervisorOptions(t.TempDir(), t.TempDir(), nil)
+			options.TerminationGraceMs = 500
+			s := NewProcessSupervisor(host, options)
+			identity := posixIdentity(host.InstanceID(), "x", 1, "now", record.Pid, record.Pgid, record.StartIdentity, record.CommandFingerprint)
+			if how == "exit" {
+				s.armAdoptedWatch("x", *identity, catalog.ServiceCommand{}, 1, s.currentToken("x"))
+				time.Sleep(2 * treeSampleInterval)
+				_ = syscall.Kill(int(server), syscall.SIGKILL)
+				time.Sleep(time.Second)
+			} else if err := s.terminatePosixTree(record.Pid, record.StartIdentity, record.Pgid, nil); err != nil {
+				t.Fatal(err)
+			}
+			if alivePID(server) {
+				t.Error("the server is still running")
+			}
+			if !alivePID(reader) {
+				t.Errorf("%s of the server also ended pid %d, which is not the service's", how, reader)
+			}
+		})
+	}
+}

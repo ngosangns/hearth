@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/ngosangns/hearth/go/internal/fileio"
+	"github.com/ngosangns/hearth/go/internal/paths"
 )
 
 const registryFileName = "registry.json"
@@ -59,6 +60,21 @@ func (i *SharedInstance) InstallDir(root string) string {
 }
 func (i *SharedInstance) DataDir(root string) string {
 	return filepath.Join(root, "instances", i.ID())
+}
+
+// CheckFolders refuses an instance whose install or data folder is not inside
+// root: a saved name that climbs out, or a link on the way. id is the key the
+// row was saved under.
+func (i *SharedInstance) CheckFolders(root, id string) error {
+	if i.ID() != id || !paths.IsFolderName(i.Name) || !paths.IsFolderName(i.Version) {
+		return Errorf("the saved entry for %s in %s names another folder (%s); fix that file by hand", id, registryFileName, i.ID())
+	}
+	for _, dir := range []string{i.InstallDir(root), i.DataDir(root)} {
+		if !paths.Contains(root, dir) {
+			return Errorf("%s is reached through a link that leaves %s; nothing was removed", dir, root)
+		}
+	}
+	return nil
 }
 
 // AllPorts returns the primary port, then every extra port.

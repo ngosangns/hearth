@@ -83,7 +83,7 @@ func ParsePsTreeRows(stdout string) []PsTreeRow {
 // its own group), every other member of that group is part of the tree too,
 // even with no ppid path to the leader. A double fork (`(cmd &)`) reparents
 // to launchd but leaves the process in the group; without this it is missing
-// from the wait-for-death set.
+// from the wait-for-death set. ForeignGroupMembers are left out.
 func BuildProcessTree(rows []PsTreeRow, leaderPID int64, leaderStartIdentity string) []ProcessTreeEntry {
 	var leader *PsTreeRow
 	for i := range rows {
@@ -130,8 +130,9 @@ func BuildProcessTree(rows []PsTreeRow, leaderPID int64, leaderStartIdentity str
 			groupScanned = true
 			// Group members the ppid walk did not reach, and their descendants.
 			if hasOwnGroup {
+				foreign := ForeignGroupMembers(rows, ownGroup)
 				for i := range rows {
-					if rows[i].Pgid == ownGroup && !seen[rows[i].Pid] {
+					if rows[i].Pgid == ownGroup && !seen[rows[i].Pid] && !foreign[rows[i].Pid] {
 						seen[rows[i].Pid] = true
 						queue = append(queue, rows[i].Pid)
 					}
@@ -140,6 +141,63 @@ func BuildProcessTree(rows []PsTreeRow, leaderPID int64, leaderStartIdentity str
 		}
 	}
 	return tree
+}
+
+// ForeignGroupMembers finds the members of group pgid that somebody else put
+// there. A server a user started as `server | reader` leads the group of the
+// whole pipeline, and the reader is not the service's.
+//
+// Such a member was started by a process outside the group that is still
+// running in the same session: the user's shell. A child the server left
+// behind belongs to pid 1, or to a subreaper, which has a session of its own.
+// What a foreign member started is foreign too.
+func ForeignGroupMembers(rows []PsTreeRow, pgid int64) map[int64]bool {
+	byPid := make(map[int64]*PsTreeRow, len(rows))
+	for i := range rows {
+		byPid[rows[i].Pid] = &rows[i]
+	}
+	foreign := map[int64]bool{}
+	for i := range rows {
+		member := &rows[i]
+		if member.Pgid != pgid || member.Pid == pgid {
+			continue
+		}
+		// Up to the first ancestor outside the group. The step count only
+		// guards against a loop in a torn table.
+		at, ours := member, false
+		for steps := 0; steps < len(rows); steps++ {
+			parent := byPid[at.Ppid]
+			if parent == nil || parent.Pid <= 1 || parent.Pid == pgid {
+				ours = true
+				break
+			}
+			at = parent
+			if parent.Pgid != pgid {
+				break
+			}
+		}
+		if ours || descendsFrom(byPid, at, pgid) {
+			continue
+		}
+		outside, err := sessionOf(at.Pid)
+		if err != nil {
+			foreign[member.Pid] = true
+			continue
+		}
+		inside, err := sessionOf(member.Pid)
+		foreign[member.Pid] = err != nil || inside == outside
+	}
+	return foreign
+}
+
+func descendsFrom(byPid map[int64]*PsTreeRow, row *PsTreeRow, ancestor int64) bool {
+	for steps := 0; row != nil && steps < len(byPid); steps++ {
+		if row.Pid == ancestor {
+			return true
+		}
+		row = byPid[row.Ppid]
+	}
+	return false
 }
 
 // MergeKnownDescendants is the sampler's running view of a service's tree. A

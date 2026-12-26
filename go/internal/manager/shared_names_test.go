@@ -89,6 +89,91 @@ func TestSharedNamesCannotLeaveTheRoot(t *testing.T) {
 	}
 }
 
+// The folders `shared remove` deletes come from the saved registry and may be
+// reached through a link. Neither may lead out of smp's root.
+func TestSharedRemoveStaysInsideTheRoot(t *testing.T) {
+	outer := t.TempDir()
+	root := filepath.Join(outer, "smp")
+	ctx, err := shared.NewContext(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects := filepath.Join(outer, "projects")
+	kept := map[string]string{ // service asked for -> a file it must not take away
+		"bad@1":    filepath.Join(outer, "mine", "keep.txt"),
+		"linked@1": filepath.Join(projects, "1", "keep.txt"),
+	}
+	for _, file := range kept {
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(root, "installs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(projects, filepath.Join(root, "installs", "linked")); err != nil {
+		t.Fatal(err)
+	}
+	row := func(name, version string) shared.SharedInstance {
+		recipe := shared.SharedRecipe{Run: catalog.CommandSpec{Argv: []string{"sleep", "30"}}}
+		if err := json.Unmarshal([]byte(`{"kind":"process"}`), &recipe.Readiness); err != nil {
+			t.Fatal(err)
+		}
+		return shared.SharedInstance{Name: name, Version: version, Port: 43101, Recipe: recipe}
+	}
+	if err := ctx.Registry.Update(func(d *shared.SharedRegistryData) error {
+		d.Instances["bad@1"] = row("..", "../mine")
+		d.Instances["linked@1"] = row("linked", "1")
+		d.Instances["fine@1"] = row("fine", "1")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fine := filepath.Join(root, "installs", "fine", "1")
+	if err := os.MkdirAll(fine, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Bootstrap(HearthManagerOptions{Root: &root, Shared: ctx, Catalog: catalog.ServiceCatalog{
+		Groups: map[string][]string{}, StartFailurePolicy: catalog.StartFailureStopOnFirstFailureKeepStarted}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { (&StopServicesOnDrop{Manager: m}).Stop(); m.CloseServer() })
+	remove := func(service string) (int, string) {
+		body, _ := json.Marshal(map[string]any{"service": service, "force": true})
+		req, _ := http.NewRequest("POST", m.BaseURL()+"/v1/shared/remove", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+m.BearerToken())
+		req.Header.Set("x-hearth-protocol", jsonNumber(state.ProtocolVersion))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		answer, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(answer)
+	}
+	for service, file := range kept {
+		if code, answer := remove(service); code != http.StatusConflict {
+			t.Errorf("remove %s: %d %s, want 409", service, code, answer)
+		}
+		if _, err := os.Stat(file); err != nil {
+			t.Errorf("remove %s took away a folder outside smp's root: %v", service, err)
+		}
+		if ctx.Registry.Get(service) == nil {
+			t.Errorf("remove %s was refused but the row is gone", service)
+		}
+	}
+	if code, answer := remove("fine@1"); code != http.StatusOK {
+		t.Fatalf("remove fine@1: %d %s", code, answer)
+	}
+	if _, err := os.Stat(fine); !os.IsNotExist(err) {
+		t.Fatalf("remove fine@1 left its folder: %v", err)
+	}
+}
+
 func jsonNumber(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)

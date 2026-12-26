@@ -1200,16 +1200,33 @@ func (a *DefaultProcessAdapter) matchQueries(queries []serviceProcessQuery) (map
 	return matchServiceProcesses(a.Root, queries)
 }
 
-// GroupMembers lists the live members of process group pgid from a fresh table.
-// ok is false when the table could not be read.
+// GroupIsShared reports whether group pgid holds a process that is not the
+// service's. A table that could not be read counts as shared.
+func (a *DefaultProcessAdapter) GroupIsShared(pgid int64) bool {
+	code, stdout := captureCommand([]string{"ps", "-Ao", "pid=,ppid=,pgid=,lstart="})
+	if code != 0 {
+		return true
+	}
+	for _, foreign := range ForeignGroupMembers(ParsePsTreeRows(stdout), pgid) {
+		if foreign {
+			return true
+		}
+	}
+	return false
+}
+
+// GroupMembers lists the live members of process group pgid from a fresh table,
+// without ForeignGroupMembers. ok is false when the table could not be read.
 func (a *DefaultProcessAdapter) GroupMembers(pgid int64) ([]ProcessTreeEntry, bool) {
 	code, stdout := captureCommand([]string{"ps", "-Ao", "pid=,ppid=,pgid=,lstart="})
 	if code != 0 {
 		return nil, false
 	}
+	rows := ParsePsTreeRows(stdout)
+	foreign := ForeignGroupMembers(rows, pgid)
 	var members []ProcessTreeEntry
-	for _, row := range ParsePsTreeRows(stdout) {
-		if row.Pgid == pgid {
+	for _, row := range rows {
+		if row.Pgid == pgid && !foreign[row.Pid] {
 			members = append(members, ProcessTreeEntry{Pid: row.Pid, Pgid: row.Pgid, StartIdentity: row.StartIdentity})
 		}
 	}

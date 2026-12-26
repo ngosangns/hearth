@@ -561,7 +561,8 @@ func (s *ProcessSupervisor) processTreeAlive(tree []ProcessTreeEntry) (alive boo
 // is signalled only when the tree holds that group's leader, so the group was
 // created by this tree. A group the tree merely sits in — an adopted server in
 // someone's shell job, a child that joined the daemon's own group — holds
-// processes that are not ours; there the members are signalled one by one.
+// processes that are not ours, and so does the group of a pipeline whose first
+// process was adopted; there the members are signalled one by one.
 func (s *ProcessSupervisor) signalVerifiedMembers(tree []ProcessTreeEntry, leaderPgid int64, signal ProcessSignal, includeLeader bool) {
 	alive := s.options.Process.LiveStartIdentities()
 	if alive == nil {
@@ -571,6 +572,11 @@ func (s *ProcessSupervisor) signalVerifiedMembers(tree []ProcessTreeEntry, leade
 	for _, member := range tree {
 		if member.Pid == member.Pgid {
 			led[member.Pgid] = true
+		}
+	}
+	if sharer, ok := s.options.Process.(groupSharer); ok {
+		for pgid := range led {
+			led[pgid] = !sharer.GroupIsShared(pgid)
 		}
 	}
 	groups := SecondaryProcessGroups(tree, leaderPgid)
@@ -591,6 +597,12 @@ func (s *ProcessSupervisor) signalVerifiedMembers(tree []ProcessTreeEntry, leade
 			s.options.Process.SignalPID(member.Pid, member.StartIdentity, signal)
 		}
 	}
+}
+
+// groupSharer is implemented by adapters that can tell whether a group also
+// holds processes somebody else put there (ForeignGroupMembers).
+type groupSharer interface {
+	GroupIsShared(pgid int64) bool
 }
 
 // groupLister is implemented by adapters that can list a process group's
