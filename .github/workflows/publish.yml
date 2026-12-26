@@ -57,16 +57,19 @@ jobs:
           manifest="VERSION"
           current="$(tr -d '[:space:]' < "$manifest")"
           latest="$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -1)"
-          if [ "$VERSION" = "$current" ] || [ "$latest" != "$VERSION" ]; then
+          if [ "$latest" != "$VERSION" ]; then
             echo "refusing to release $VERSION over current $current" >&2
             exit 1
           fi
-          printf '%s\n' "$VERSION" > "$manifest"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$manifest"
-          git commit -m "release $tag"
-          git push origin HEAD:main
+          # The same version with no tag: a run that failed after the bump.
+          if [ "$VERSION" != "$current" ]; then
+            printf '%s\n' "$VERSION" > "$manifest"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$manifest"
+            git commit -m "release $tag"
+            git push origin HEAD:main
+          fi
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 

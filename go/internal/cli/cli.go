@@ -872,8 +872,48 @@ func operationCommand(ctx context.Context, root string, options *Options, rest [
 	if err != nil {
 		return 0, err
 	}
-	out(io, printValue(operation, flags.JSON))
+	if flags.JSON {
+		out(io, printValue(operation, true))
+	} else {
+		out(io, operationText(operation))
+	}
 	return 0, nil
+}
+
+func reloadText(result any) string {
+	line := "reloaded"
+	if doc, ok := result.(*omap.OMap); ok {
+		for _, key := range []string{"changed", "stopped"} {
+			value, _ := doc.Get(key)
+			ids, _ := value.([]any)
+			names := make([]string, len(ids))
+			for i, id := range ids {
+				names[i] = fmt.Sprint(id)
+			}
+			if len(names) > 0 {
+				line += "; " + key + ": " + strings.Join(names, ", ")
+			}
+		}
+	}
+	return line
+}
+
+// operationText is one line for the operation and one for its error.
+func operationText(op *state.Operation) string {
+	what := string(op.Kind)
+	if op.Action != nil {
+		what += " " + string(*op.Action)
+	}
+	line := fmt.Sprintf("%s  %s  %s", op.ID, what, op.Status)
+	if op.ServiceID != nil {
+		line += "  " + *op.ServiceID
+	} else if op.TargetServiceIDs != nil {
+		line += "  " + strings.Join(*op.TargetServiceIDs, ", ")
+	}
+	if op.Error != nil {
+		line += "\nerror: " + op.Error.Message
+	}
+	return line
 }
 
 func logsCommand(ctx context.Context, root string, options *Options, rest []string, io *Io) (int, error) {
@@ -1010,7 +1050,11 @@ func managerCommand(ctx context.Context, root string, options *Options, rest []s
 		if err != nil {
 			return 0, unavailableErr(err)
 		}
-		out(io, printValue(result, flags.JSON))
+		if flags.JSON {
+			out(io, printValue(result, true))
+		} else {
+			out(io, reloadText(jsonValue(result)))
+		}
 		return 0, nil
 	case "ensure":
 		c, err := Ensure(ctx, root, options)

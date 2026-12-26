@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed:** `shared remove` said it had removed a service when a folder could not be deleted. It now names the folder.
+- **Fixed:** a shared service whose name differs only in capitals from a registered one shared its folder on a Mac, so removing one deleted the other's data. Such a name is now refused, and `shared remove` keeps a folder another service uses.
+- **Fixed:** the hidden folder a killed `hearth update` left in `~/Applications` is removed by a later update, after a day.
+- **Fixed:** `workspaces list` showed an empty list when `workspaces.json` links to a disk that is not there. It now says it cannot read it.
+- **Changed:** without `--json`, `manager reload` and `operation get|watch` print readable lines; a script that parsed the text form must pass `--json`.
+- **Fixed:** a release that failed after `VERSION` was written can be run again with the same version.
+
 ## 0.31.0
 
 - **Changed:** the window has a new colour palette, built on Radix Colors, in light and dark.

@@ -72,7 +72,8 @@ func readWorkspaces() ([]workspaceRow, error) {
 	}
 	body, err := os.ReadFile(path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		// A link whose target is away (a disk that is not mounted) is not an empty list.
+		if _, linkErr := os.Lstat(path); os.IsNotExist(err) && linkErr != nil {
 			return []workspaceRow{}, nil
 		}
 		return nil, failErr(ExitFailed, "cannot read workspaces: "+err.Error())
