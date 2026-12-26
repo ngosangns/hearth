@@ -50,6 +50,7 @@ type world struct {
 	sup        *ProcessSupervisor
 	daemons    int
 	bystanders []int64
+	strangers  int64 // made so far: a pid with the same start time is never used twice
 }
 
 var modelServices = []string{"api", "web", "twin1", "twin2", "crashy"}
@@ -68,6 +69,15 @@ func modelCatalog() catalog.ServiceCatalog {
 	return catalog.ServiceCatalog{Services: services, Groups: map[string][]string{}, StartFailurePolicy: catalog.StartFailureStopOnFirstFailureKeepStarted}
 }
 
+// idleClock gives the processor back while it "sleeps". With the plain fake
+// clock every readiness loop spins, and the runs starve each other.
+type idleClock struct{ *fakeClock }
+
+func (c idleClock) Sleep(millis int64) {
+	c.fakeClock.Sleep(millis)
+	time.Sleep(100 * time.Microsecond)
+}
+
 func (w *world) boot() {
 	if w.daemon != nil {
 		w.daemon.dead.Store(true)
@@ -79,7 +89,7 @@ func (w *world) boot() {
 	w.daemon = host
 	w.sup = NewProcessSupervisor(host, SupervisorOptions{
 		Process: w.process, Probes: w.probes, RunBuild: newFakeRunBuild(), Preparation: noPreparation{},
-		Clock: newFakeClock(), ReadinessBackoffMs: 5, TerminationGraceMs: 50,
+		Clock: idleClock{newFakeClock()}, ReadinessBackoffMs: 5, TerminationGraceMs: 50,
 		IsClosing: func() bool { return host.dead.Load() },
 	})
 	w.sup.Reconcile()
@@ -88,7 +98,8 @@ func (w *world) boot() {
 // bystander is a process hearth has no claim on, optionally leading the group
 // that a foreign server is in.
 func (w *world) bystander() int64 {
-	pid := int64(700_000 + len(w.bystanders)*10)
+	pid := 700_000 + w.strangers*10
+	w.strangers++
 	w.process.insertAlive(pid, "bystander", "by-"+itoa(pid))
 	w.bystanders = append(w.bystanders, pid)
 	return pid
@@ -252,9 +263,11 @@ func (w *world) step(rng *rand.Rand) {
 }
 
 func TestModelRandomLifecycles(t *testing.T) {
-	seed, runs := formalEnv("HEARTH_FORMAL_SEED", 1), formalEnv("HEARTH_FORMAL_RUNS", 60)
+	seed, runs := formalEnv("HEARTH_FORMAL_SEED", 1), formalEnv("HEARTH_FORMAL_RUNS", 200)
 	for run := uint64(0); run < runs; run++ {
 		t.Run(fmt.Sprintf("seed=%d", seed+run), func(t *testing.T) {
+			// Each run has its own world. They mostly wait, so they wait together.
+			t.Parallel()
 			rng := rand.New(rand.NewPCG(seed+run, 0))
 			w := &world{t: t, host: newFakeHost(modelCatalog()), process: newFakeProcAdapter()}
 			w.probes = newFakeProbeAdapterWithProcess(w.process)

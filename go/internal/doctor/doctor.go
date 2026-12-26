@@ -5,10 +5,12 @@ package doctor
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/ngosangns/hearth/go/internal/catalog"
@@ -17,9 +19,12 @@ import (
 )
 
 type DoctorCheckResult struct {
-	Name   string `json:"name"`
-	OK     bool   `json:"ok"`
-	Detail string `json:"detail"`
+	Name string `json:"name"`
+	OK   bool   `json:"ok"`
+	// Required is false for a tool this project does not use: it is reported
+	// and does not fail the run.
+	Required bool   `json:"required"`
+	Detail   string `json:"detail"`
 }
 
 type DoctorReport struct {
@@ -128,8 +133,10 @@ type DoctorCommandCheck struct {
 	Name    string
 	Command string
 	Args    []string
-	OK      DoctorCheckPredicate
-	Detail  DoctorCheckDetailFormatter
+	// Optional marks a tool the project does not use.
+	Optional bool
+	OK       DoctorCheckPredicate
+	Detail   DoctorCheckDetailFormatter
 }
 
 type DoctorPathCheck struct {
@@ -151,7 +158,12 @@ type DoctorChecks struct {
 // DefaultDoctorChecks is the host-tool check list the CLI runs: the tools the
 // daemon and the test suite shell out to (AGENTS.md "Build, test, release").
 // Ported from hearth-cli's `default_doctor_checks`.
-func DefaultDoctorChecks() DoctorChecks {
+//
+// docker and tailscale are only required when the catalog mentions them. The
+// whole catalog is searched, commands included, so a doubtful case is required.
+func DefaultDoctorChecks(cat *catalog.ServiceCatalog) DoctorChecks {
+	text, err := json.Marshal(cat)
+	uses := func(words *regexp.Regexp) bool { return err != nil || words.Match(text) }
 	onPath := func(name string) DoctorCommandCheck {
 		return DoctorCommandCheck{
 			Name:    name,
@@ -167,10 +179,22 @@ func DefaultDoctorChecks() DoctorChecks {
 	}
 	checks := DoctorChecks{}
 	for _, name := range []string{"docker", "tailscale", "nc", "ps", "sh"} {
-		checks.Commands = append(checks.Commands, onPath(name))
+		check := onPath(name)
+		switch name {
+		case "docker":
+			check.Optional = !uses(dockerWords)
+		case "tailscale":
+			check.Optional = !uses(tailscaleWords)
+		}
+		checks.Commands = append(checks.Commands, check)
 	}
 	return checks
 }
+
+var (
+	dockerWords    = regexp.MustCompile(`(?i)docker|compose|container`)
+	tailscaleWords = regexp.MustCompile(`(?i)tailscale|tailnet`)
+)
 
 func RunDoctor(cat *catalog.ServiceCatalog, checks *DoctorChecks, adapter DoctorAdapter) DoctorReport {
 	platformName := platform.CurrentPlatform()
@@ -182,7 +206,7 @@ func RunDoctor(cat *catalog.ServiceCatalog, checks *DoctorChecks, adapter Doctor
 	if !platformOK {
 		platformDetail = platform.UnsupportedPlatformMessage(platformName)
 	}
-	results := []DoctorCheckResult{{Name: "platform", OK: platformOK, Detail: platformDetail}}
+	results := []DoctorCheckResult{{Name: "platform", OK: platformOK, Required: true, Detail: platformDetail}}
 
 	for _, check := range checks.Commands {
 		result := adapter.Command(check.Command, check.Args)
@@ -194,19 +218,19 @@ func RunDoctor(cat *catalog.ServiceCatalog, checks *DoctorChecks, adapter Doctor
 		if check.Detail != nil {
 			detail = check.Detail(result)
 		}
-		results = append(results, DoctorCheckResult{Name: check.Name, OK: ok, Detail: detail})
+		results = append(results, DoctorCheckResult{Name: check.Name, OK: ok, Required: !check.Optional, Detail: detail})
 	}
 	for _, check := range checks.Paths {
 		results = append(results, DoctorCheckResult{
-			Name:   check.Name,
-			OK:     adapter.Path(check.Path),
+			Name: check.Name,
+			OK:   adapter.Path(check.Path), Required: true,
 			Detail: check.Path,
 		})
 	}
 	for _, check := range checks.Ports {
 		results = append(results, DoctorCheckResult{
-			Name:   check.Name,
-			OK:     adapter.Port(check.Port),
+			Name: check.Name,
+			OK:   adapter.Port(check.Port), Required: true,
 			Detail: fmt.Sprintf("127.0.0.1:%d", check.Port),
 		})
 	}
@@ -221,7 +245,7 @@ func RunDoctor(cat *catalog.ServiceCatalog, checks *DoctorChecks, adapter Doctor
 
 	ok := len(validation.Errors) == 0
 	for _, result := range results {
-		if !result.OK {
+		if !result.OK && result.Required {
 			ok = false
 			break
 		}

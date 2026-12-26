@@ -73,7 +73,7 @@ func TestReportsUnresolvedProfiles(t *testing.T) {
 }
 
 func TestDefaultDoctorChecksCoverTheHostTools(t *testing.T) {
-	checks := DefaultDoctorChecks()
+	checks := DefaultDoctorChecks(emptyCatalog())
 	want := []string{"docker", "tailscale", "nc", "ps", "sh"}
 	if len(checks.Commands) != len(want) {
 		t.Fatalf("expected %d checks, got %d", len(want), len(checks.Commands))
@@ -85,6 +85,48 @@ func TestDefaultDoctorChecksCoverTheHostTools(t *testing.T) {
 		}
 		if len(check.Args) != 2 || check.Args[0] != "-c" || check.Args[1] != "command -v "+name {
 			t.Fatalf("check %d args: %v", i, check.Args)
+		}
+	}
+}
+
+// A missing docker or tailscale fails only the project that uses it.
+func TestToolsTheProjectDoesNotUseDoNotFail(t *testing.T) {
+	service := func(run catalog.ServiceCommand, readiness string) *catalog.ServiceCatalog {
+		cat := emptyCatalog()
+		cat.Services = []catalog.ServiceDefinition{{ID: "x", Profiles: catalog.ServiceProfiles{
+			Run: catalog.ServiceRunProfile{CommandStatus: "verified", Command: &run, Readiness: catalog.ReadinessSpec{Kind: readiness}}}}}
+		return cat
+	}
+	argv := func(words ...string) catalog.ServiceCommand {
+		return catalog.ServiceCommand{Command: catalog.CommandSpec{Argv: words}}
+	}
+	for _, c := range []struct {
+		name              string
+		cat               *catalog.ServiceCatalog
+		docker, tailscale bool // required
+	}{
+		{"neither", service(argv("node", "server.js"), "process"), false, false},
+		{"docker in a command", service(argv("sh", "-c", "docker run x"), "process"), true, false},
+		{"container readiness", service(argv("./up.sh"), "container"), true, false},
+		{"tailnet readiness", service(argv("./up.sh"), "tailnet"), false, true},
+	} {
+		checks := DefaultDoctorChecks(c.cat)
+		missing := map[string]bool{"docker": true, "tailscale": true}
+		var kept []DoctorCommandCheck
+		for _, check := range checks.Commands {
+			if missing[check.Name] {
+				kept = append(kept, check)
+			}
+		}
+		report := RunDoctor(c.cat, &DoctorChecks{Commands: kept}, fakeAdapter{})
+		for _, check := range report.Checks {
+			want, known := map[string]bool{"docker": c.docker, "tailscale": c.tailscale}[check.Name]
+			if known && (check.OK || check.Required != want) {
+				t.Errorf("%s: %+v, want required=%v", c.name, check, want)
+			}
+		}
+		if want := !c.docker && !c.tailscale; report.OK != want {
+			t.Errorf("%s: ok=%v, want %v", c.name, report.OK, want)
 		}
 	}
 }

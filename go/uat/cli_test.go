@@ -5,6 +5,7 @@ package uat
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -82,11 +83,33 @@ func TestConfigErrors(t *testing.T) {
 
 func TestDoctor(t *testing.T) {
 	s := newSandbox(t, "version: 1\nservices: {x: {run: {shell: 'true'}, readiness: {kind: exit}}}\n")
-	s.run("doctor") // exit code depends on docker and tailscale being up here
-	r := s.run("doctor", "--json")
-	if !strings.HasPrefix(strings.TrimSpace(r.stdout), "{") {
-		t.Fatalf("doctor --json: %s", r.all)
+	// Neither docker nor tailscale is on this PATH, and the project uses neither.
+	for i, kv := range s.env {
+		if strings.HasPrefix(kv, "PATH=") {
+			s.env[i] = "PATH=" + toolsOnly(t)
+		}
 	}
+	s.ok("doctor", "ok sh ")
+	if doc := s.json("doctor --json"); doc["ok"] != true {
+		t.Fatalf("doctor --json: %v", doc)
+	}
+}
+
+// toolsOnly is a PATH folder with what hearth needs. A machine with docker in a
+// folder hearth always adds still finds it there.
+func toolsOnly(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"sh", "ps", "nc", "lsof", "env"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
 }
 
 func TestCommandUsageErrors(t *testing.T) {
@@ -105,7 +128,7 @@ func TestCommandUsageErrors(t *testing.T) {
 		}
 	}
 	s.fails(3, "manager status")
-	s.fails(3, "status")
+	s.fails(3, "status", "hint:", "hearth start")
 }
 
 func TestWorkspacesList(t *testing.T) {
@@ -169,7 +192,9 @@ func TestForegroundDaemons(t *testing.T) {
 	if !alive(pid) {
 		t.Fatal("interrupting the daemon stopped its service")
 	}
-	s.ok("manager ensure")
+	if out := s.ok("manager ensure", "is running at http://127.0.0.1:").all; strings.Contains(out, "{") || strings.Contains(out, "token") {
+		t.Fatalf("manager ensure: %s", out)
+	}
 	s.waitState("w", "running-unready")
 	if s.pid("w") != pid {
 		t.Fatal("not adopted")

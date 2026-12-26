@@ -228,6 +228,9 @@ func emitFailure(io *Io, jsonMode bool, err error) int {
 		return code
 	}
 	errOut(io, message)
+	if hint != "" {
+		errOut(io, "hint: "+hint)
+	}
 	return code
 }
 
@@ -576,7 +579,20 @@ func printConnection(io *Io, payload any, jsonOutput, reveal bool) {
 	if !reveal {
 		payload = maskOrdered(payload)
 	}
-	out(io, printValue(payload, jsonOutput))
+	if jsonOutput {
+		out(io, printValue(payload, true))
+		return
+	}
+	connection, ok := jsonValue(payload).(*omap.OMap)
+	if !ok {
+		out(io, printValue(payload, false))
+		return
+	}
+	value := func(key string) any { v, _ := connection.Get(key); return v }
+	out(io, fmt.Sprintf("hearth manager is running at http://127.0.0.1:%v for %v", value("port"), value("root")))
+	if reveal {
+		out(io, fmt.Sprintf("token %v", value("token")))
+	}
 }
 
 // maskOrdered applies redact.Values. jsonValue's *omap.OMap keeps key order.

@@ -44,7 +44,7 @@ services:
 	stop()
 	s.ok("stop Đồng-bộ --wait", "succeeded")
 	s.waitState("máy-chủ", "stopped")
-	s.ok("manager stop --yes")
+	s.ok("manager stop --yes", "stopped the hearth manager")
 }
 
 // Two terminals driving one project at once never run a service twice and
