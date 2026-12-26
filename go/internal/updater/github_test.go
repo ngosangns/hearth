@@ -125,7 +125,9 @@ func (brokenBody) Read([]byte) (int, error) { return 0, errors.New("connection r
 func (brokenBody) Close() error             { return nil }
 
 func TestGitHubFailuresAreErrors(t *testing.T) {
-	broken := func() *http.Response { return &http.Response{StatusCode: 200, Body: brokenBody{}, Header: http.Header{}} }
+	broken := func() *http.Response {
+		return &http.Response{StatusCode: 200, Body: brokenBody{}, Header: http.Header{}}
+	}
 	client, _ := fakeGitHub("", map[string]func() *http.Response{
 		"https://api.github.com/latest": func() *http.Response { return reply(403, "rate limited") },
 		"https://github.com/missing":    func() *http.Response { return reply(404, "") },

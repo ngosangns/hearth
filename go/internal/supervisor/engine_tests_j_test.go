@@ -2,6 +2,7 @@
 package supervisor
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -56,14 +57,12 @@ func TestStopSigkillsADoubleForkedGroupMemberThatIgnoresSigterm(t *testing.T) {
 	if h.process.isAlive(child) {
 		t.Fatalf("the double-forked member must get SIGKILL: %v", h.process.signals())
 	}
-	saw := false
-	for _, s := range h.process.signals() {
-		if s.pid == leader && s.signal == SignalKill {
-			saw = true
-		}
-	}
-	if !saw {
-		t.Fatalf("expected SIGKILL to the leader group: %v", h.process.signals())
+	// The stop signals the leader's group; the watcher that sees the leader die
+	// may get to the child first and signals it by pid. Either is a SIGKILL.
+	killed := slices.Contains(h.process.signals(), signalRec{leader, SignalKill}) ||
+		slices.Contains(h.process.pidSignals(), signalRec{child, SignalKill})
+	if !killed {
+		t.Fatalf("expected SIGKILL: groups %v, pids %v", h.process.signals(), h.process.pidSignals())
 	}
 }
 

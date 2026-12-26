@@ -83,7 +83,9 @@ func routesBoot(t *testing.T) *HearthManager {
 func TestOperationRoutes(t *testing.T) {
 	m := routesBoot(t)
 	op := func(body string) apiCall { return apiCall{"POST", "/v1/operations", body, 400, "invalid_request"} }
-	bulk := func(body string) apiCall { return apiCall{"POST", "/v1/operations/bulk-start", body, 400, "invalid_targets"} }
+	bulk := func(body string) apiCall {
+		return apiCall{"POST", "/v1/operations/bulk-start", body, 400, "invalid_targets"}
+	}
 	long := strings.Repeat("r", 129)
 	checkAPI(t, m, []apiCall{
 		{"POST", "/v1/operations", `{`, 400, "invalid_json"},

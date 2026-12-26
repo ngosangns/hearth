@@ -3,6 +3,7 @@ package updater
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -41,5 +42,34 @@ func TestUpgradeThatCannotReplaceTheLinkPutsEverythingBack(t *testing.T) {
 				t.Fatalf("the installed binary is now %q", raw)
 			}
 		})
+	}
+}
+
+// Someone else pointing the command elsewhere during the download wins: the
+// update says so and leaves their link and no file of its own.
+func TestAnUpdateLeavesALinkThatChangedMeanwhile(t *testing.T) {
+	i := installed(t, "1.0.0")
+	other := filepath.Join(t.TempDir(), "their-hearth")
+	if err := os.WriteFile(other, []byte("theirs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := release("1.1.0")
+	r.during = func() {
+		if err := os.Remove(i.link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(other, i.link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out := i.update("1.0.0", r)
+	if code != 1 || !strings.Contains(out, "install path changed") {
+		t.Fatal(code, out)
+	}
+	if raw, _ := os.ReadFile(i.link); string(raw) != "theirs" {
+		t.Fatalf("the command is now %q", raw)
+	}
+	if i.files() != "hearth-1.0.0" {
+		t.Fatal("left behind:", i.files())
 	}
 }

@@ -163,7 +163,9 @@ func TestDockerServiceLifecycle(t *testing.T) {
 	s.waitState("cache", "ready")
 	eventually(t, func() bool {
 		return strings.Contains(s.run("logs", "cache").all, "says hello from inside")
-	}, func() string { return "the container's own output never reached the log:\n" + s.run("logs", "cache").all })
+	}, func() string {
+		return "the container's own output never reached the log:\n" + s.run("logs", "cache").all
+	})
 
 	// Docker not answering is not the container being gone.
 	touch(t, filepath.Join(state, "down"))
