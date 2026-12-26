@@ -1167,8 +1167,8 @@ impl HearthWindow {
                 }
                 let copy = name.clone();
                 menu.item(entry("Show log", "log"))
-                    .item(PopupMenuItem::new("Copy name").on_click(move |_, _, _| {
-                        ns_ui::copy_text(&copy);
+                    .item(PopupMenuItem::new("Copy name").on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
                     }))
             }))
     }

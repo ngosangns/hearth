@@ -16,9 +16,11 @@ devtools = ["ns-ui/devtools"]
 [dependencies]
 gpui = "=0.3.0"
 gpui-kit = "=1.1.0"
-ns-ui = { git = "https://github.com/ngosangns/ns-gpui", rev = "53356c7e71e8e7d8d877ec345a70b47a5fc99ea4" }
+ns-ui = { git = "https://github.com/ngosangns/ns-gpui", rev = "6e6d2e3dacd3a211c9468c987788eaefb85581b0" }
+jiff = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+vte = "0.15"
 
 [dev-dependencies]
 # The window in a test context (src/screen_tests.rs).

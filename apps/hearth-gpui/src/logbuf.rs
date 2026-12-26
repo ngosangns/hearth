@@ -342,16 +342,8 @@ impl Sgr {
         }
     }
 
-    fn apply(self, params: &str) -> Self {
+    fn apply(self, parts: &[u32]) -> Self {
         let mut next = self;
-        let parts: Vec<u32> = if params.is_empty() {
-            vec![0]
-        } else {
-            params
-                .split(';')
-                .map(|part| part.parse().unwrap_or(0))
-                .collect()
-        };
         let mut index = 0;
         while index < parts.len() {
             let code = parts[index];
@@ -435,117 +427,98 @@ fn indexed_color(index: u32) -> Option<AnsiColor> {
 
 /// Drop cursor, erase, and OSC sequences. SGR colors stay on the plain text.
 fn decode_log(text: &str) -> Decoded {
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    let mut style = Sgr::default();
-    let mut plain = String::new();
-    let mut line = String::new();
-    let mut paints = Vec::new();
-    let mut run_at: Option<usize> = None;
-    let mut lines = Vec::new();
-    let mut all = Vec::new();
-    let mut last_newline = text.is_empty();
-
-    let flush = |run_at: &mut Option<usize>, line: &str, style: Sgr, paints: &mut Vec<LogPaint>| {
-        let Some(start) = run_at.take() else { return };
-        if line.len() > start && style.styled() {
-            paints.push(style.paint(start, line.len()));
-        }
+    let mut log = Decoding {
+        last_newline: text.is_empty(),
+        ..Decoding::default()
     };
-    while index < bytes.len() {
-        if bytes[index] == 0x1b {
-            let (next, sgr) = scan_escape(bytes, index);
-            if let Some(params) = sgr {
-                let updated = style.apply(&params);
-                if updated != style {
-                    flush(&mut run_at, &line, style, &mut paints);
-                    style = updated;
-                }
-            }
-            index = next;
-            continue;
-        }
-        if bytes[index] == b'\n' {
-            flush(&mut run_at, &line, style, &mut paints);
-            plain.push('\n');
-            lines.push(std::mem::take(&mut line));
-            all.push(std::mem::take(&mut paints));
-            last_newline = true;
-            index += 1;
-            continue;
-        }
-        if bytes[index] == b'\r' {
-            index += 1;
-            continue;
-        }
-        let ch = text[index..].chars().next().unwrap_or(' ');
-        if style.styled() && run_at.is_none() {
-            run_at = Some(line.len());
-        }
-        if !style.styled() {
-            run_at = None;
-        }
-        line.push(ch);
-        plain.push(ch);
-        last_newline = false;
-        index += ch.len_utf8();
-    }
-    if !last_newline {
-        flush(&mut run_at, &line, style, &mut paints);
-        lines.push(line);
-        all.push(paints);
+    vte::Parser::new().advance(&mut log, text.as_bytes());
+    if !log.last_newline {
+        log.end_line();
     }
     Decoded {
-        plain,
-        lines,
-        paints: all,
+        plain: log.plain,
+        lines: log.lines,
+        paints: log.all,
     }
 }
 
-fn scan_escape(bytes: &[u8], start: usize) -> (usize, Option<String>) {
-    let next = start + 1;
-    if next >= bytes.len() {
-        return (bytes.len(), None);
-    }
-    if bytes[next] == b'[' {
-        let mut cursor = next + 1;
-        let params_at = cursor;
-        while cursor < bytes.len() && is_sgr_param(bytes[cursor]) {
-            cursor += 1;
-        }
-        let params_end = cursor;
-        while cursor < bytes.len() && (0x20..=0x2f).contains(&bytes[cursor]) {
-            cursor += 1;
-        }
-        if cursor >= bytes.len() || !(0x40..=0x7e).contains(&bytes[cursor]) {
-            return ((start + 1).min(bytes.len()), None);
-        }
-        let end = cursor + 1;
-        if bytes[cursor] == b'm' && cursor == params_end {
-            let params = String::from_utf8_lossy(&bytes[params_at..params_end]).into_owned();
-            return (end, Some(params));
-        }
-        return (end, None);
-    }
-    if bytes[next] == b']' {
-        let mut cursor = next + 1;
-        while cursor < bytes.len() {
-            if bytes[cursor] == 0x07 {
-                return (cursor + 1, None);
-            }
-            if bytes[cursor] == 0x1b && cursor + 1 < bytes.len() && bytes[cursor + 1] == b'\\' {
-                return (cursor + 2, None);
-            }
-            cursor += 1;
-        }
-        return (bytes.len(), None);
-    }
-    // Drop the one ASCII byte after ESC; a longer character is kept whole.
-    (next + usize::from(bytes[next].is_ascii()), None)
+/// What `vte` has read so far: the open line, its styled runs, and the lines
+/// before it.
+#[derive(Default)]
+struct Decoding {
+    style: Sgr,
+    plain: String,
+    line: String,
+    paints: Vec<LogPaint>,
+    run_at: Option<usize>,
+    lines: Vec<String>,
+    all: Vec<Vec<LogPaint>>,
+    last_newline: bool,
 }
 
-fn is_sgr_param(byte: u8) -> bool {
-    byte.is_ascii_digit() || byte == b';' || byte == b':'
+impl Decoding {
+    fn end_run(&mut self) {
+        let Some(start) = self.run_at.take() else {
+            return;
+        };
+        if self.line.len() > start && self.style.styled() {
+            self.paints.push(self.style.paint(start, self.line.len()));
+        }
+    }
+
+    fn end_line(&mut self) {
+        self.end_run();
+        self.lines.push(std::mem::take(&mut self.line));
+        self.all.push(std::mem::take(&mut self.paints));
+    }
+}
+
+impl vte::Perform for Decoding {
+    fn print(&mut self, ch: char) {
+        if !self.style.styled() {
+            self.run_at = None;
+        } else if self.run_at.is_none() {
+            self.run_at = Some(self.line.len());
+        }
+        self.line.push(ch);
+        self.plain.push(ch);
+        self.last_newline = false;
+    }
+
+    /// Of the control bytes only the tab is text and the newline ends a line.
+    fn execute(&mut self, byte: u8) {
+        match byte {
+            b'\n' => {
+                self.end_line();
+                self.plain.push('\n');
+                self.last_newline = true;
+            }
+            b'\t' => self.print('\t'),
+            _ => {}
+        }
+    }
+
+    fn csi_dispatch(
+        &mut self,
+        params: &vte::Params,
+        intermediates: &[u8],
+        ignore: bool,
+        action: char,
+    ) {
+        if action != 'm' || ignore || !intermediates.is_empty() {
+            return;
+        }
+        let codes: Vec<u32> = params
+            .iter()
+            .flatten()
+            .map(|code| u32::from(*code))
+            .collect();
+        let updated = self.style.apply(&codes);
+        if updated != self.style {
+            self.end_run();
+            self.style = updated;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -687,6 +660,15 @@ mod tests {
         assert_eq!(page.paints[2][0].fg, Some(AnsiColor::Named(1)));
         assert!(page.paints[3].is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn private_modes_and_bells_leave_no_text_and_tabs_stay() {
+        let decoded =
+            decode_log("\u{1b}[?25l\ta\u{7}b\u{1b}]0;title\u{7}\u{1b}[?25h\n\u{1b}[38:5:2mc\n");
+        assert_eq!(decoded.lines, vec!["\tab", "c"]);
+        assert_eq!(decoded.plain, "\tab\nc\n");
+        assert_eq!(decoded.paints[1][0].fg, Some(AnsiColor::Named(2)));
     }
 
     #[test]
