@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed:** `doctor` printed `sh` after every tool (`ok docker sh`); it now prints where the tool is, or `not found on PATH`.
 - **Fixed:** `logs` of a service whose name has non-English letters (for example `máy-chủ`) failed with "log follow lost manager connection".
 - **Fixed:** a service that crashed right after starting a child process could leave that child running (and holding its port) while `stop` reported success.
 - **Fixed:** attaching two different shared services at the same moment could drop and stop one of them, and reading the shared list during an attach could end the shared daemon.

@@ -157,6 +157,12 @@ func DefaultDoctorChecks() DoctorChecks {
 			Name:    name,
 			Command: "sh",
 			Args:    []string{"-c", "command -v " + name},
+			Detail: func(result CommandResult) string {
+				if !result.OK {
+					return "not found on PATH"
+				}
+				return result.Output
+			},
 		}
 	}
 	checks := DoctorChecks{}

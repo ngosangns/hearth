@@ -3,6 +3,7 @@
 package uat
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -99,4 +100,32 @@ func marked(mark string) int {
 		}
 	}
 	return n
+}
+
+func decode(t *testing.T, text string) map[string]any {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(text), &doc); err != nil {
+		t.Fatalf("not one JSON object: %v\n%s", err, text)
+	}
+	return doc
+}
+
+// doctor says where each tool is, not which shell looked for it.
+func TestDoctorSaysWhereToolsAre(t *testing.T) {
+	s := newSandbox(t, "version: 1\nservices:\n  web:\n    run: { shell: \"sleep 60\" }\n    readiness: { kind: process }\n")
+	checks, _ := decode(t, s.run("doctor", "--json").stdout)["checks"].([]any)
+	for _, item := range checks {
+		check := item.(map[string]any)
+		name, detail := check["name"].(string), check["detail"].(string)
+		if name == "platform" {
+			continue
+		}
+		if check["ok"] == true && !strings.HasSuffix(detail, "/"+name) || check["ok"] == false && detail != "not found on PATH" {
+			t.Fatalf("doctor %s ok=%v detail=%q", name, check["ok"], detail)
+		}
+	}
+	if r := s.run("doctor"); !strings.Contains(r.all, "sh /") {
+		t.Fatalf("doctor: %s", r.all)
+	}
 }
