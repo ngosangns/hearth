@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed:** the window stopped when a service printed an escape byte followed by a non-English letter or symbol.
+- **Fixed:** the window showed no or wrong groups, disabled and shared services for a `hearth.yaml` written with other indentation, one-line entries or trailing comments, and read the wrong runtime directory with a trailing comment or a `hearth.yml`.
 - **Fixed:** a non-English letter or symbol that a read cut in two could be written to a service log as broken characters.
 - **Fixed:** after a failed log rotation, one log generation could name two different files, so a log view could show the wrong lines.
 - **Fixed:** a password in a URL was shown in full when it held `@`, `:` and some other characters.

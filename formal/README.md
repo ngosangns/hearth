@@ -132,6 +132,7 @@ Known limits of the behaviour:
 - The restart budget is refilled by reaching ready, not by a manual start.
 - A duplicate key in `hearth.yaml` is not an error: the last one wins.
 - Two shared recipes that pin the same port can both be registered.
+- The window's log pane opens a line longer than one page in its middle.
 - A `hearth.json` project shows no groups in the window, which reads only YAML.
 - Bulk restart combined with kill-unowned, tailnet task rows after a crash, Docker adapters, and
   the `hearth-gpui` window.

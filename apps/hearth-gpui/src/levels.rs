@@ -180,4 +180,51 @@ mod tests {
         ]));
         assert!(found.iter().all(|line| line.level == Level::None));
     }
+
+    /// Whatever the lines hold, each gets one answer and a named word is a
+    /// whole-character slice of its own line.
+    #[test]
+    fn any_lines_are_coloured_without_cutting_a_character() {
+        const PARTS: [&str; 16] = [
+            "error",
+            "WARN:",
+            "info",
+            "level=",
+            "[",
+            "]",
+            " ",
+            "\t",
+            "2025-01-01",
+            "npm",
+            "é",
+            "🙂",
+            "\u{3000}",
+            "!",
+            "",
+            "Fatal",
+        ];
+        let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..50_000 {
+            let mut next = |below: usize| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed % below as u64) as usize
+            };
+            let source: Vec<String> = (0..next(5))
+                .map(|_| (0..next(8)).map(|_| PARTS[next(PARTS.len())]).collect())
+                .collect();
+            let found = levels(&source);
+            assert_eq!(found.len(), source.len());
+            for (line, level) in source.iter().zip(found) {
+                if let Some(token) = level.token {
+                    assert!(line.get(token).is_some(), "{line:?}");
+                    assert_ne!(level.level, Level::None);
+                }
+                if line.trim().is_empty() {
+                    assert_eq!(level.level, Level::None);
+                }
+            }
+        }
+    }
 }
