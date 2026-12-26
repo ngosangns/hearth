@@ -465,7 +465,10 @@ impl HearthWindow {
             ),
         ];
         let file = store::default_path();
-        let workspaces = store::load(&file).unwrap_or_default();
+        let (workspaces, load_error) = match store::load(&file) {
+            Ok(rows) => (rows, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
         let selected = if workspaces.is_empty() { None } else { Some(0) };
         let mut view = Self {
             file,
@@ -540,6 +543,10 @@ impl HearthWindow {
             shared_cache: SharedCache::default(),
             shared_cache_dirty: true,
         };
+        if let Some(error) = load_error {
+            // An empty list with no word would look like everything was forgotten.
+            view.warning(error, cx);
+        }
         // Reload after this constructor returns. A board that finishes while
         // the window is still being inserted cannot apply, and `busy` stays set.
         if view.selected.is_some() {
@@ -664,10 +671,14 @@ impl HearthWindow {
     /// until this read, or a newer one, paints. A read started for another reason
     /// passes `None` and leaves commands that are still running marked.
     fn reload_after(&mut self, finished: Option<u64>, cx: &mut Context<Self>) {
+        let chosen = self.current().map(|row| row.id.clone());
         self.workspaces = store::load(&self.file).unwrap_or_else(|error| {
             self.warning(error, cx);
             self.workspaces.clone()
         });
+        if let Some(index) = chosen.and_then(|id| self.workspaces.iter().position(|w| w.id == id)) {
+            self.selected = Some(index);
+        }
         if self
             .selected
             .is_some_and(|index| index >= self.workspaces.len())
@@ -809,11 +820,7 @@ impl HearthWindow {
                 });
                 clear_applied(&mut this.inflight, generation, true);
                 this.busy = false;
-                this.note = format!(
-                    "{} recipes · {} instances",
-                    this.recipes.len(),
-                    this.instances.len()
-                );
+                this.note = shared_summary(this.recipes.len(), this.instances.len());
                 if this.log_shared {
                     let still_there = this
                         .shared_pick
@@ -1166,6 +1173,9 @@ impl HearthWindow {
             self.warning(error, cx);
             return;
         }
+        // Another window may have changed the list; `ensure` must reach the
+        // folder that was just trusted and no other.
+        self.selected = self.workspaces.iter().position(|item| item.id == row.id);
         self.run_daemon("ensure", cx);
     }
 
@@ -3046,11 +3056,21 @@ fn attach_date(value: &str) -> &str {
         .unwrap_or(value)
 }
 
+fn counted(count: usize, noun: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{plural}")
+}
+
 fn workspace_count(count: usize) -> String {
-    match count {
-        1 => "1 workspace".into(),
-        n => format!("{n} workspaces"),
-    }
+    counted(count, "workspace")
+}
+
+fn shared_summary(recipes: usize, instances: usize) -> String {
+    format!(
+        "{} · {}",
+        counted(recipes, "recipe"),
+        counted(instances, "instance")
+    )
 }
 
 fn show_install(install: &str) -> bool {
@@ -4643,9 +4663,15 @@ mod shared_board_tests {
         apply_catalog_labels, attach_date, catalog_port_labels, display_instance_state,
         env_is_secret, env_shown, find_workspace, group_recipes, hearth_yaml_entry, inflight,
         install_pending, merge_live_instances, parse_instances, parse_recipes, port_line,
-        split_instances, stop_confirm, stop_tip,
+        shared_summary, split_instances, stop_confirm, stop_tip,
     };
     use crate::store::Workspace;
+
+    #[test]
+    fn counts_of_one_are_singular() {
+        assert_eq!(shared_summary(1, 1), "1 recipe · 1 instance");
+        assert_eq!(shared_summary(0, 6), "0 recipes · 6 instances");
+    }
 
     const INSTALLED: &str = r#"{
       "instances": [

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Fixed:** with a `workspaces.json` the window could not read, it started with an empty list and no message, and adding a folder overwrote the file. It now says so and leaves the file alone; a second window no longer overwrites the first one's changes.
+- **Fixed:** the window showed no log for a service whose name has non-English letters.
+- **Fixed:** the window said `1 instances` and `1 recipes`.
 - **Fixed:** `doctor` printed `sh` after every tool (`ok docker sh`); it now prints where the tool is, or `not found on PATH`.
 - **Fixed:** `logs` of a service whose name has non-English letters (for example `máy-chủ`) failed with "log follow lost manager connection".
 - **Fixed:** a service that crashed right after starting a child process could leave that child running (and holding its port) while `stop` reported success.
