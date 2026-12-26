@@ -565,6 +565,10 @@ func readArtifact(value any, path string, errors *[]string) *catalog.ServiceArti
 	return &catalog.ServiceArtifact{Version: version, URL: url, Script: script, ScriptArgs: scriptArgs, Sha256: sha256}
 }
 
+func isFolderName(name string) bool {
+	return name != "." && name != ".." && !strings.ContainsAny(name, `/\`)
+}
+
 // artifactVars returns the `{var}` values available to a service declaring
 // `artifact:` — `{port}` is the first declared port (or the tcp readiness port
 // when no `ports:` entries exist); `{port2}…` walk the rest.
@@ -986,6 +990,12 @@ func mapConfigFile(raw any, root string) (*catalog.ServiceCatalog, []string) {
 			var artifact *catalog.ServiceArtifact
 			if av, ok := obj.Get("artifact"); ok {
 				artifact = readArtifact(av, svcPath+".artifact", &errors)
+			}
+			// Both are folder names under the runtime directory, and installing
+			// moves whatever is at that path aside.
+			if artifact != nil && (!isFolderName(id) || !isFolderName(artifact.Version)) {
+				errors = append(errors, fmt.Sprintf("%s.artifact: the service id and version may not be '.', '..' or contain a path separator", svcPath))
+				artifact = nil
 			}
 			if artifact != nil {
 				if ownership != nil && *ownership == catalog.OwnershipExternal {

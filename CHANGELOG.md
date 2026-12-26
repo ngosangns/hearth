@@ -4,6 +4,8 @@
 
 - **Fixed:** a service that crashed right after starting a child process could leave that child running (and holding its port) while `stop` reported success.
 - **Fixed:** attaching two different shared services at the same moment could drop and stop one of them, and reading the shared list during an attach could end the shared daemon.
+- **Fixed:** a shared-catalog name or version of `..` (or with a slash), or an `artifact.version` like it, was used as a folder name: installing moved the folder above aside, and `shared remove` deleted it. Such names are now refused.
+- **Fixed:** `.env` values: a comment after a quoted value left the quotes in the value, `${VAR}` in double quotes did not see earlier lines of the file, and `\$` was still expanded.
 
 ## 0.30.1
 
