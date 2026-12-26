@@ -422,6 +422,9 @@ func (s *ProcessSupervisor) Reconcile() {
 			})
 			continue
 		}
+		if snap.Identity == nil {
+			s.queues.Run(snap.ServiceID, func() { s.armTaskProbe(snap.ServiceID) })
+		}
 		if snap.Identity == nil || !IsActiveState(snap.ActualState) {
 			continue
 		}

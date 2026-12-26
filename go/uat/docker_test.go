@@ -181,11 +181,10 @@ func TestDockerServiceLifecycle(t *testing.T) {
 		t.Fatalf("daemon restart ran compose up again (%d -> %d)", ups, got)
 	}
 
-	// Someone removes the container: it must not stay ready. Which of the three
-	// it becomes depends on whether the watcher or a status request sees it
-	// first; all three can be started again.
+	// Someone removes the container: it must not stay ready, and it is gone,
+	// not somebody else's.
 	os.Remove(container)
-	s.waitState("cache", "stopped", "failed", "orphaned")
+	s.waitState("cache", "stopped", "failed")
 
 	s.ok("start cache --wait")
 	s.waitState("cache", "ready")
@@ -249,6 +248,14 @@ services:
 	s.ok("start serve --wait")
 	s.waitState("serve", "ready")
 	s.ok("urls", "https://mac.tail1234.ts.net/app")
+
+	// Serving that stops by itself is seen, also by a new daemon, and so is its
+	// return.
+	s.ok("manager restart")
+	os.Remove(serving)
+	s.waitState("serve", "running-unready")
+	touch(t, serving)
+	s.waitState("serve", "ready")
 	s.ok("stop serve --wait")
 	s.waitState("serve", "stopped")
 	if _, err := os.Stat(serving); !os.IsNotExist(err) {

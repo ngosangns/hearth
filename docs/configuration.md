@@ -69,6 +69,8 @@ services:
 
 Readiness is a probe, not a deadline. After the process is up, hearth probes every 1.5s until the service is stopped or restarted, the process exits, or the daemon shuts down. A passing probe is `ready`. A failing probe is `running-unready` and leaves the process running. `hearth start --wait` returns once the process is up, whether or not the probe has passed yet. No readiness deadline fails a long-lived service. A single `command` probe is bounded at 10s internally.
 
+A task (`tailnet` readiness, or `command` readiness with `ownership: external`) keeps being probed after it is ready, also across a daemon restart. It takes two failures in a row to make it `running-unready`, and one pass to make it `ready` again. A ready `command` task is probed every 10s, since each probe starts a process; while failing it is probed every 1.5s.
+
 | Kind | Ready when | Write it |
 |---|---|---|
 | `http` | `GET` returns 2xx | `{ kind: http }` is `http://127.0.0.1:<port>/health`. Set `path` for any other path (`/metrics`, `/minio/health/live`). Set `url` when the host or port is not that default. `url` cannot be combined with `path` or `port`. Probed every 1.5s |

@@ -280,6 +280,88 @@ func (s *ProcessSupervisor) spawnContinuousProbe(serviceID string, profile *Veri
 	}()
 }
 
+// A ready command task is probed less often: each probe starts a process.
+const (
+	taskReadyCommandIntervalMs = 10_000
+	taskProbeFailures          = 2
+)
+
+// armTaskProbe keeps probing a task that has settled. A task has no process of
+// its own to watch (`tailscale serve`, a `shared attach`), so what it set up
+// can stop working with nothing exiting.
+func (s *ProcessSupervisor) armTaskProbe(serviceID string) {
+	st := s.state(serviceID)
+	if st == nil || st.Identity != nil || (st.ActualState != state.ActualReady && st.ActualState != state.ActualRunningUnready) {
+		return
+	}
+	profile, err := profileFor(s.host.Catalog(), serviceID)
+	if err != nil || (!isTaskCommand(&profile.Readiness) && !isExternalTask(definitionFor(s.host.Catalog(), serviceID), &profile)) {
+		return
+	}
+	generation, token := st.Generation, s.currentToken(serviceID)
+	s.probeLoops.Lock()
+	if v, ok := s.loops[serviceID]; ok && v == token {
+		s.probeLoops.Unlock()
+		return
+	}
+	s.loops[serviceID] = token
+	s.probeLoops.Unlock()
+	readiness := profile.Readiness
+	ready := st.ActualState == state.ActualReady
+	go func() {
+		defer func() {
+			s.probeLoops.Lock()
+			if s.loops[serviceID] == token {
+				delete(s.loops, serviceID)
+			}
+			s.probeLoops.Unlock()
+		}()
+		failures := 0
+		for {
+			interval := s.options.ReadinessBackoffMs
+			if readiness.Kind == "command" && ready && failures == 0 {
+				interval = max(interval, taskReadyCommandIntervalMs)
+			}
+			s.sleep(interval)
+			if s.continuousProbeStopped(serviceID, generation, token) {
+				return
+			}
+			passed := s.probe(&readiness, serviceID)
+			done := false
+			s.queues.Run(serviceID, func() {
+				st := s.state(serviceID)
+				if s.continuousProbeStopped(serviceID, generation, token) || st == nil ||
+					(st.ActualState != state.ActualReady && st.ActualState != state.ActualRunningUnready) {
+					done = true
+					return
+				}
+				ready = st.ActualState == state.ActualReady
+				kind := readinessKindOf(&readiness)
+				if passed {
+					failures = 0
+					if !ready {
+						ready = true
+						s.transition(serviceID, generation, state.ActualReady, state.ReadinessReady, Changes{
+							ReadinessKind: setv(kind), ReadinessDetail: setv("readiness verified"), Error: clear[string](),
+						})
+					}
+					return
+				}
+				failures++
+				if ready && failures >= taskProbeFailures {
+					ready = false
+					s.transition(serviceID, generation, state.ActualRunningUnready, state.ReadinessNotReady, Changes{
+						ReadinessKind: setv(kind), ReadinessDetail: setv("Readiness probe is currently unavailable"),
+					})
+				}
+			})
+			if done {
+				return
+			}
+		}
+	}()
+}
+
 func (s *ProcessSupervisor) continuousProbeStopped(serviceID string, generation, token uint64) bool {
 	return !s.valid(serviceID, generation, token) || s.closing()
 }
@@ -1243,9 +1325,26 @@ func (s *ProcessSupervisor) stillRunning(serviceID string, identity *state.Proce
 }
 
 func (s *ProcessSupervisor) orphan(st *state.ServiceLifecycleState, operationID *string) {
+	// A container that is gone is not somebody else's process. Its watcher
+	// records the exit, and applies `restart:`; without one, record it here.
+	if st.Identity != nil && st.Identity.IsDocker() && s.containerGone(st.Identity) {
+		s.active.Lock()
+		a := s.actives[st.ServiceID]
+		watched := a != nil && !a.stopped && !a.exited.Load()
+		s.active.Unlock()
+		if !watched {
+			s.markGone(st.ServiceID, *st)
+		}
+		return
+	}
 	s.transition(st.ServiceID, st.Generation, state.ActualOrphaned, state.ReadinessFailed, Changes{
 		Error: setv("Process ownership identity no longer matches"), OperationID: operationPatch(operationID),
 	})
+}
+
+func (s *ProcessSupervisor) containerGone(identity *state.ProcessIdentity) bool {
+	insp := s.options.Process.Inspect(identity)
+	return insp.Kind == InspectionGone || (insp.Kind == InspectionObserved && (insp.Observed == nil || !insp.Observed.Alive))
 }
 
 func (s *ProcessSupervisor) transitionIfCurrent(serviceID string, generation, token uint64, actual state.ActualServiceState, readiness state.ServiceReadiness, changes Changes) {

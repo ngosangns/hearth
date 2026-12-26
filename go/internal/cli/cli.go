@@ -1540,11 +1540,29 @@ func startStopRestartCommand(ctx context.Context, root string, options *Options,
 			}
 			out(io, fmt.Sprintf("%s %s %s", operation.Status, serviceID, operation.ID))
 		}
+		if command == "stop" {
+			noteHeldPorts(ctx, c, operations, io)
+		}
 	}
 	if len(failed) > 0 {
 		return 0, operationFailure(ctx, c, failed, target)
 	}
 	return 0, nil
+}
+
+// noteHeldPorts says which stopped services left a port held by a process
+// hearth does not own.
+func noteHeldPorts(ctx context.Context, c *client.Client, operations []*state.Operation, io *Io) {
+	rows, _ := serviceRows(ctx, c)
+	for _, operation := range operations {
+		if operation.ServiceID == nil {
+			continue
+		}
+		row := findRow(rows, *operation.ServiceID)
+		if row != nil && row.ActualState == state.ActualStopped && row.Error != nil && strings.HasPrefix(*row.Error, "Port ") {
+			out(io, fmt.Sprintf("%s: %s", *operation.ServiceID, *row.Error))
+		}
+	}
 }
 
 // operationFailure explains why a start/stop/restart failed, instead of a bare
