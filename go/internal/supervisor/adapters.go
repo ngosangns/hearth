@@ -502,18 +502,24 @@ func portHolders(port uint16) *[]PortHolder {
 	return &holders
 }
 
-// forwardStream drains a pipe, handing each chunk to onOutput.
+// forwardStream drains a pipe, handing each chunk to onOutput. A character the
+// read cut in two waits for its other half.
 func forwardStream(stream io.Reader, onOutput OnOutput) {
 	buf := make([]byte, 8192)
+	held := 0
 	for {
-		n, err := stream.Read(buf)
-		if n > 0 && onOutput != nil {
-			chunk := strings.ToValidUTF8(string(buf[:n]), "")
-			if chunk != "" {
-				onOutput(chunk)
-			}
+		n, err := stream.Read(buf[held:])
+		have := held + n
+		end := have
+		last := err != nil || n == 0
+		if !last {
+			end = utf8CompletePrefix(buf[:have])
 		}
-		if err != nil || n == 0 {
+		if chunk := strings.ToValidUTF8(string(buf[:end]), ""); chunk != "" && onOutput != nil {
+			onOutput(chunk)
+		}
+		held = copy(buf, buf[end:have])
+		if last {
 			return
 		}
 	}
@@ -819,8 +825,8 @@ func drainRawLogOnce(path string, offset *atomic.Uint64, onOutput OnOutput) {
 		// mid-character at the current end of file too, and the next drain
 		// picks up from `start`.
 		end := utf8CompletePrefix(buf[:want])
-		if end < 1 {
-			end = 1
+		if end == 0 {
+			break
 		}
 		text := strings.ToValidUTF8(string(buf[:end]), "")
 		if text != "" && onOutput != nil {
@@ -835,7 +841,7 @@ func drainRawLogOnce(path string, offset *atomic.Uint64, onOutput OnOutput) {
 	// appends between the Stat check and Truncate is still lost — the size
 	// check narrows that window but cannot close it — so truncation is kept
 	// rare rather than attempted on every quiet poll.
-	if size >= rawLogTruncateBytes {
+	if size >= rawLogTruncateBytes && start == size {
 		if f, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
 			if fi, err := f.Stat(); err == nil && fi.Size() == size {
 				if f.Truncate(0) == nil {
