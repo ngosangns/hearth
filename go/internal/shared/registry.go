@@ -149,18 +149,28 @@ func (i SharedInstance) snapshot() SharedInstance {
 
 // Update mutates + persists atomically. The closure runs under the registry
 // mutex; keep it small. The file write happens under the same mutex: writing
-// after unlocking let two concurrent updates land on disk out of order.
+// after unlocking let two concurrent updates land on disk out of order. The
+// closure works on a copy, so a change whose write failed is not kept in memory
+// either: the caller was told it did not happen.
 func (r *SharedRegistry) Update(fn func(*SharedRegistryData) error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := fn(&r.data); err != nil {
+	next := SharedRegistryData{Instances: make(map[string]SharedInstance, len(r.data.Instances))}
+	for id, instance := range r.data.Instances {
+		next.Instances[id] = instance.snapshot()
+	}
+	if err := fn(&next); err != nil {
 		return err
 	}
-	text, err := json.MarshalIndent(&registryFile{registryVersion, r.data}, "", "  ")
+	text, err := json.MarshalIndent(&registryFile{registryVersion, next}, "", "  ")
 	if err != nil {
 		return err
 	}
-	return r.io.WriteFile(r.path, string(text))
+	if err := r.io.WriteFile(r.path, string(text)); err != nil {
+		return err
+	}
+	r.data = next
+	return nil
 }
 
 func (r *SharedRegistry) Remove(id string) (*SharedInstance, error) {

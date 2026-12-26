@@ -53,6 +53,8 @@ func IsSecretKey(name string) bool {
 	return false
 }
 
+var hostPortPattern = regexp.MustCompile(`^(\[[^\]]*\]|[^:\[\]]*)(:[0-9]*)?$`)
+
 // MaskURL replaces a userinfo password with Mask. A string that is not a URL
 // with a password is returned unchanged. The user, scheme, host, path, query,
 // and fragment stay as they were.
@@ -61,10 +63,24 @@ func MaskURL(raw string) string {
 	if !ok || !validScheme(scheme) {
 		return raw
 	}
-	userinfo, tail, ok := strings.Cut(rest, "@")
-	if !ok {
+	// The userinfo ends at the last "@" before the path, so a password may
+	// hold "@". With none there, it is either no password at all (a later "@"
+	// belongs to the path or query) or one with a raw "/", "?" or "#" in it.
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	at := strings.LastIndex(authority, "@")
+	if at < 0 {
+		if hostPortPattern.MatchString(authority) {
+			return raw
+		}
+		at = strings.Index(rest, "@")
+	}
+	if at < 0 {
 		return raw
 	}
+	userinfo, tail := rest[:at], rest[at+1:]
 	user, password, ok := strings.Cut(userinfo, ":")
 	if !ok || password == "" {
 		return raw
@@ -209,7 +225,7 @@ func isSecretFlag(arg string) bool {
 var (
 	authorizationPattern = regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic|token)\s+)?[^\s"',}]+`)
 	bearerPattern        = regexp.MustCompile(`(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]{6,}`)
-	urlPasswordPattern   = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]+:)[^\s@/]+(@)`)
+	urlPasswordPattern   = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://[^\s:/@]*:)[^\s/]+(@)`)
 	keyValuePattern      = regexp.MustCompile(`(["']?)([A-Za-z_][A-Za-z0-9_-]*)(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,}"']+)`)
 )
 

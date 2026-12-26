@@ -1,0 +1,2338 @@
+[
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nshared:  # note: {group: nope}\n\n  redis:\n    version: \"8\"\n    group: 'infra'\nservices:\n  api: {readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}}\n  \"web.v2\": {run: {argv: [\"true\", \"a,b\", \"}\"]}, group: \"tools\", readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}}\n  \"db_1\":  # note: {group: nope}\n    env:\n\n      group: \"nested\"  # note: {group: nope}\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]  # note: {group: nope}\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "web.v2"
+   ],
+   [
+    "infra",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nshared:  # note: {group: nope}\n    redis: {group: \"data\", version: \"8\"}  # note: {group: nope}\nservices:\n    api: {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}, group: 'tools', readiness: {kind: process}}  # note: {group: nope}\n    web.v2:\n        disabled: True\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nshared:\n  # disabled: true\n  redis: {version: \"8\", group: data}\nservices:  # note: {group: nope}\n  api:\n    disabled: false\n    group: 'core'\n    env:\n      # disabled: true\n      group: \"nested\"\n      disabled: \"true\"  # note: {group: nope}\n    run:\n# group: nope\n      argv: [\"true\"]\n    readiness: {kind: process}  # note: {group: nope}\n  \"web.v2\":\n    group: 'tools'\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  'db_1':\n    group: 'core'\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api",
+    "db_1"
+   ],
+   [
+    "tools",
+    "web.v2"
+   ],
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1  # note: {group: nope}\nruntimeDirectory: var/run time\nservices:\n  api:\n    group: core\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}  # note: {group: nope}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nservices:\n    api:\n        # disabled: true\n        disabled: true\n        group: 'infra'\n        # disabled: true\n        env:\n            group: \"nested\"\n            disabled: \"true\"  # note: {group: nope}\n        # disabled: true\n        run:  # note: {group: nope}\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "infra",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nshared:  # note: {group: nope}\n  \"redis\":  # note: {group: nope}\n\n    version: \"8\"\n    group: data\nservices:\n  'api':\n    group: \"core\"\n    # disabled: true\n    env:\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n# group: nope\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ],
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1  # note: {group: nope}\n\nservices:\n  'api':\n\n    disabled: True\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}  # note: {group: nope}\n  \"web.v2\":  # note: {group: nope}\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\n# group: nope\nruntimeDirectory: '.rt'  # note: {group: nope}\nshared:\n  redis: {group: \"data\", version: \"8\"}\n  'mongodb':\n    version: \"8\"\n    group: infra\nservices:\n# group: nope\n  \"api\":\n    # disabled: true\n    group: 'core'\n# group: nope\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ],
+   [
+    "data",
+    "redis"
+   ],
+   [
+    "infra",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nshared:\n  redis: \"8\"\n\nservices:\n  api:\n    env:\n      # disabled: true\n      group: \"nested\"\n      disabled: \"true\"\n    run:  # note: {group: nope}\n      # disabled: true\n      argv: [\"true\"]\n    readiness: {kind: process}\n  web.v2: {run: {argv: [\"true\", \"a,b\", \"}\"]}, group: 'tools', env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "# group: nope\nversion: 1\nruntimeDirectory: .rt  # note: {group: nope}\n# disabled: true\nservices:  # note: {group: nope}\n    'api':\n        group: 'tools'\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    \"web.v2\":\n        group: core\n        run:  # note: {group: nope}\n            argv: [\"true\"]\n        readiness: {kind: process}\n    \"db_1\":\n        group: 'infra'\n        disabled: true\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [
+   "db_1"
+  ],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "core",
+    "web.v2"
+   ],
+   [
+    "infra",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "# group: nope\nversion: 1\nruntimeDirectory: \".rt\"\nservices:\n  api:\n    env:  # note: {group: nope}\n# group: nope\n      group: \"nested\"\n      disabled: \"true\"\n# group: nope\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [],
+  "groups": [],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nservices:\n  'api':\n    group: 'infra'\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}  # note: {group: nope}\n  web.v2: {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}}\n  db_1:\n    disabled: false\n    group: 'tools'\n    # disabled: true\n    run:\n\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "api"
+   ],
+   [
+    "tools",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: .rt\nservices:\n    'api':\n        env:\n            # disabled: true\n            group: \"nested\"\n            disabled: \"true\"\n        # disabled: true\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\nshared:\n    redis: {version: \"8\", group: 'core'}\n",
+  "services": [
+   "api",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: \".rt\"\nservices:\n  \"api\":  # note: {group: nope}\n    disabled: True\n    run:\n# group: nope\n      argv: [\"true\"]\n    readiness: {kind: process}\n  'web.v2':\n    env:\n      group: \"nested\"\n      disabled: \"true\"  # note: {group: nope}\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\nshared:\n  redis: {version: \"8\", group: \"core\"}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "core",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\n# disabled: true\nshared:  # note: {group: nope}\n    # disabled: true\n    redis: {group: 'data', version: \"8\"}\nservices:  # note: {group: nope}\n    api:\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1  # note: {group: nope}\nservices:  # note: {group: nope}\n    'api': {group: \"core\", env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:  # note: {group: nope}\n  \"api\":\n    disabled: True\n    group: core  # note: {group: nope}\n    env:\n      group: \"nested\"\n      disabled: \"true\"  # note: {group: nope}\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "core",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nshared:  # note: {group: nope}\n    redis: '8'\nservices:\n    \"api\":\n        group: 'core'\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    \"web.v2\":  # note: {group: nope}\n        disabled: false\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n    api:\n        group: \"tools\"\n        env:  # note: {group: nope}\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "\nversion: 1\nruntimeDirectory: .rt  # note: {group: nope}\nservices:\n    'api': {readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}}\n    web.v2:\n        group: 'core'\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:  # note: {group: nope}\n            argv: [\"true\"]\n        readiness: {kind: process}  # note: {group: nope}\nshared:\n    \"redis\":\n        version: \"8\"\n        group: core\n    mongodb: {version: \"8\", group: infra}\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "web.v2",
+    "redis"
+   ],
+   [
+    "infra",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "# disabled: true\nversion: 1\nruntimeDirectory: var/run time  # note: {group: nope}\nservices:\n  \"api\":\n    group: 'tools'\n    disabled: True\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:  # note: {group: nope}\n  \"api\": {readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, group: tools, run: {argv: [\"true\", \"a,b\", \"}\"]}}\n  \"web.v2\": {group: 'tools', run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}}  # note: {group: nope}\nshared:\n  redis: {group: data, version: \"8\"}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api",
+    "web.v2"
+   ],
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1  # note: {group: nope}\nshared:  # note: {group: nope}\n    redis: {version: \"8\", group: 'data'}  # note: {group: nope}\n# disabled: true\nservices:\n    'api':\n# group: nope\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    web.v2:\n        group: tools\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "web.v2"
+   ],
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "# disabled: true\nversion: 1\nruntimeDirectory: 'var/run time'\nservices:\n    api:\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    web.v2:\n        disabled: false\n        run:\n            argv: [\"true\"]  # note: {group: nope}\n        readiness: {kind: process}\nshared:\n    redis: \"8\"\n    # disabled: true\n    mongodb: \"8\"  # note: {group: nope}\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nshared:  # note: {group: nope}\n    redis: \"8\"\nservices:\n    \"api\":\n        group: 'tools'\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    \"web.v2\":\n        group: 'tools'\n        env:\n            group: \"nested\"\n\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    db_1:\n        group: 'core'\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api",
+    "web.v2"
+   ],
+   [
+    "core",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\n\nservices:\n    \"api\":\n        group: \"tools\"\n        disabled: True\n# group: nope\n        run:\n            argv: [\"true\"]\n# group: nope\n        readiness: {kind: process}\n    'web.v2':\n        group: 'tools'\n\n        env:\n            # disabled: true\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "tools",
+    "api",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: 'var/run time'\nservices:\n\n    api:\n        disabled: true\n        group: 'tools'\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nruntimeDirectory: .rt\nservices:\n  # disabled: true\n  \"api\":\n    disabled: false\n    group: 'tools'\n\n    env:\n\n      group: \"nested\"  # note: {group: nope}\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  \"web.v2\":\n    disabled: True\n    group: infra\n\n    env:\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "infra",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n  api: {run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, disabled: True, group: \"tools\"}\n  'web.v2':\n    group: \"infra\"\n    env:\n\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n# group: nope\n    readiness: {kind: process}\n\n  'db_1':\n# group: nope\n    run:\n      argv: [\"true\"]  # note: {group: nope}\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "infra",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "\nversion: 1\nshared:\n    redis: \"8\"\nservices:\n    \"api\": {run: {argv: [\"true\", \"a,b\", \"}\"]}, group: 'infra', readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}}\n    'web.v2':\n        group: \"core\"  # note: {group: nope}\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "api"
+   ],
+   [
+    "core",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "# disabled: true\nversion: 1\nservices:\n  api:  # note: {group: nope}\n    run:\n\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [],
+  "groups": [],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nshared:  # note: {group: nope}\n  redis: {version: \"8\", group: 'data'}\nservices:\n  \"api\": {readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}}\n  'web.v2': {run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, group: \"tools\", readiness: {kind: process}}\n  'db_1':\n    disabled: false\n    group: tools\n    run:  # note: {group: nope}\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "web.v2",
+    "db_1"
+   ],
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\n\nservices:\n  \"api\":\n    group: \"tools\"\n    env:\n      # disabled: true\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n\n  'api':\n    group: 'tools'\n    run:  # note: {group: nope}\n      argv: [\"true\"]\n# group: nope\n    readiness: {kind: process}\n  web.v2:\n\n    group: core\n    run:\n# group: nope\n      argv: [\"true\"]\n    readiness: {kind: process}  # note: {group: nope}\n  'db_1': {disabled: True, run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}, group: tools}  # note: {group: nope}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [
+   "db_1"
+  ],
+  "groups": [
+   [
+    "tools",
+    "api",
+    "db_1"
+   ],
+   [
+    "core",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: .rt\nservices:\n    # disabled: true\n    'api':\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    web.v2:\n\n        group: 'tools'\n        run:  # note: {group: nope}\n            argv: [\"true\"]\n        readiness: {kind: process}\n    'db_1':\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nruntimeDirectory: \"var/run time\"\nservices:  # note: {group: nope}\n  'api':\n    group: \"core\"\n    env:\n      group: \"nested\"\n\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  \"web.v2\":\n    disabled: True\n    group: core\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  'db_1': {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}}  # note: {group: nope}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "core",
+    "api",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1  # note: {group: nope}\nshared:  # note: {group: nope}\n  redis: \"8\"  # note: {group: nope}\n\nservices:\n  'api': {readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}, group: \"tools\"}\n  \"web.v2\":\n    disabled: True\n    # disabled: true\n    run:\n      argv: [\"true\"]  # note: {group: nope}\n    readiness: {kind: process}\n  db_1:\n    group: core\n    disabled: True\n    env:\n# group: nope\n      group: \"nested\"  # note: {group: nope}\n# group: nope\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [
+   "db_1",
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "core",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n  api:\n    group: \"core\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  'web.v2': {readiness: {kind: process}, group: core, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: 'var/run time'\nservices:\n  api:\n    group: \"core\"\n    run:\n      argv: [\"true\"]\n    # disabled: true\n    readiness: {kind: process}\n  web.v2:  # note: {group: nope}\n    group: \"tools\"\n    disabled: false\n    env:\n      group: \"nested\"  # note: {group: nope}\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  db_1:\n    group: tools  # note: {group: nope}\n    disabled: true\n    run:  # note: {group: nope}\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [
+   "db_1"
+  ],
+  "groups": [
+   [
+    "core",
+    "api"
+   ],
+   [
+    "tools",
+    "web.v2",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "\nversion: 1\nruntimeDirectory: 'var/run time'\n# group: nope\nservices:\n    'api':\n        group: 'core'\n        run:\n            argv: [\"true\"]  # note: {group: nope}\n        readiness: {kind: process}\n    \"web.v2\": {run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "\nversion: 1\nservices:  # note: {group: nope}\n  'api':\n\n    group: 'infra'\n    env:\n      group: \"nested\"\n      # disabled: true\n      disabled: \"true\"\n    run:\n      # disabled: true\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\n\nservices:\n  'api': {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, group: 'infra', readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}}\n  \"web.v2\": {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}, group: tools}\nshared:\n  redis: {group: \"infra\", version: \"8\"}\n\n  'mongodb':  # note: {group: nope}\n    version: \"8\"\n    group: \"core\"\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "api",
+    "redis"
+   ],
+   [
+    "tools",
+    "web.v2"
+   ],
+   [
+    "core",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: \"var/run time\"  # note: {group: nope}\nservices:\n    'api':\n# group: nope\n        run:\n            argv: [\"true\"]\n        # disabled: true\n        readiness: {kind: process}\n    web.v2:\n        group: 'core'\n        disabled: false\n        # disabled: true\n        run:  # note: {group: nope}\n\n            argv: [\"true\"]\n        readiness: {kind: process}\n    db_1:\n\n        disabled: false\n\n        group: 'core'\n# group: nope\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n# group: nope\n        run:\n\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "web.v2",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1  # note: {group: nope}\n# disabled: true\nshared:\n    redis: {group: 'data', version: \"8\"}\n    mongodb:\n\n        version: \"8\"\n        group: 'infra'\nservices:\n    \"api\":\n\n        group: tools\n\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    web.v2:\n        group: infra\n# group: nope\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    db_1:\n        group: infra\n        run:  # note: {group: nope}\n            argv: [\"true\"]\n        # disabled: true\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "mongodb",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "infra",
+    "web.v2",
+    "db_1",
+    "mongodb"
+   ],
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\n# disabled: true\nservices:\n    api: {readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}}\n    \"web.v2\":\n\n        disabled: True\n        group: infra\n        run:\n\n            argv: [\"true\"]\n        readiness: {kind: process}\nshared:\n    redis: {version: \"8\", group: \"infra\"}\n    mongodb: {group: 'data', version: \"8\"}\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "infra",
+    "web.v2",
+    "redis"
+   ],
+   [
+    "data",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: \".rt\"  # note: {group: nope}\nservices:\n    'api':\n# group: nope\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    web.v2: {run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: 'var/run time'\nservices:  # note: {group: nope}\n    \"api\":\n        # disabled: true\n        group: infra\n        env:\n            group: \"nested\"  # note: {group: nope}\n            disabled: \"true\"\n# group: nope\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    \"web.v2\":\n        group: 'infra'  # note: {group: nope}\n        run:\n            argv: [\"true\"]\n\n        readiness: {kind: process}  # note: {group: nope}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "api",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n  # disabled: true\n  api: {readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, group: core}\n  \"web.v2\":\n    group: \"core\"\n    env:\n# group: nope\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nruntimeDirectory: var/run time\nservices:  # note: {group: nope}\n    \"api\":\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    'web.v2': {run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}, group: core, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, disabled: True}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "core",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "\nversion: 1  # note: {group: nope}\nruntimeDirectory: \"var/run time\"  # note: {group: nope}\nservices:  # note: {group: nope}\n    # disabled: true\n    api:\n        group: core\n        env:\n\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n# group: nope\n            argv: [\"true\"]\n        readiness: {kind: process}\n    'web.v2':\n        env:  # note: {group: nope}\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n# group: nope\n            argv: [\"true\"]\n        readiness: {kind: process}\n    \"db_1\":\n        group: 'infra'\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ],
+   [
+    "infra",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "\nversion: 1\n\nservices:\n    # disabled: true\n    api: {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, group: 'core', run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}}\nshared:\n    redis:\n        version: \"8\"\n        group: \"core\"\n",
+  "services": [
+   "api",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1  # note: {group: nope}\nruntimeDirectory: \".rt\"\nservices:\n  \"api\": {readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, group: core, run: {argv: [\"true\", \"a,b\", \"}\"]}, disabled: true}\n  # disabled: true\n  'web.v2':\n# group: nope\n    group: 'infra'\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "core",
+    "api"
+   ],
+   [
+    "infra",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: \"var/run time\"\nservices:\n  \"api\":\n    group: \"tools\"\n    run:\n      argv: [\"true\"]\n# group: nope\n    readiness: {kind: process}\n  'web.v2':\n    group: infra\n    run:\n      argv: [\"true\"]  # note: {group: nope}\n    readiness: {kind: process}\nshared:\n  redis: {version: \"8\", group: \"data\"}  # note: {group: nope}\n\n  mongodb: {version: \"8\", group: \"data\"}\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "infra",
+    "web.v2"
+   ],
+   [
+    "data",
+    "redis",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "\nversion: 1\nservices:\n    'api':\n        run:\n            argv: [\"true\"]  # note: {group: nope}\n        readiness: {kind: process}  # note: {group: nope}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [],
+  "groups": [],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n    \"api\":\n        disabled: true\n\n        group: 'core'\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "core",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nshared:\n\n  redis: \"8\"\n  mongodb: \"8\"\nservices:\n  'api':\n    disabled: True  # note: {group: nope}\n    group: 'infra'\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  \"web.v2\":\n    disabled: false\n    group: core\n    run:\n\n      argv: [\"true\"]\n    readiness: {kind: process}\n  db_1:\n    group: \"infra\"\n    env:\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "mongodb",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "infra",
+    "api",
+    "db_1"
+   ],
+   [
+    "core",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:  # note: {group: nope}\n  api: {readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}}\n  'web.v2':\n    # disabled: true\n    disabled: false\n    run:\n      argv: [\"true\"]\n# group: nope\n    readiness: {kind: process}\nshared:\n  redis:\n    version: \"8\"  # note: {group: nope}\n    group: \"core\"\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: .rt\nservices:\n  \"api\":\n    run:\n      argv: [\"true\"]\n    # disabled: true\n    readiness: {kind: process}  # note: {group: nope}\n  web.v2:\n    disabled: false\n\n    group: \"core\"\n    env:\n      group: \"nested\"  # note: {group: nope}\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}  # note: {group: nope}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:  # note: {group: nope}\n  api: {readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}, group: \"core\", env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}}\n  \"web.v2\":\n# group: nope\n    group: \"core\"\n    disabled: True\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\nshared:\n  redis: {version: \"8\", group: 'data'}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "core",
+    "api",
+    "web.v2"
+   ],
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "\nversion: 1\nservices:\n    'api':\n        disabled: true\n        run:  # note: {group: nope}\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "# group: nope\nversion: 1\n# group: nope\nshared:\n  redis: {group: 'core', version: \"8\"}\nservices:\n  'api':\n    # disabled: true\n    env:\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "\nversion: 1\nruntimeDirectory: 'var/run time'\nservices:\n  \"api\":\n    disabled: false\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  web.v2:\n    run:  # note: {group: nope}\n      argv: [\"true\"]\n    readiness: {kind: process}\n  db_1:\n\n    disabled: false\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: \"var/run time\"\nservices:\n    # disabled: true\n    \"api\":\n        group: infra\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "\nversion: 1\nservices:\n  'api': {group: 'core', run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nshared:  # note: {group: nope}\n    redis:  # note: {group: nope}\n\n        version: \"8\"\n        group: \"data\"\nservices:\n    # disabled: true\n    'api':\n        run:\n            argv: [\"true\"]\n        # disabled: true\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nservices:\n    'api':\n        group: \"tools\"\n        disabled: false\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\nshared:\n    redis: '8'\n    # disabled: true\n    mongodb: \"8\"\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: .rt\nservices:\n  api:\n    env:\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  web.v2: {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, group: \"tools\", readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}}\n  \"db_1\": {group: \"infra\", env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "web.v2"
+   ],
+   [
+    "infra",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nservices:\n  'api':\n    group: \"tools\"\n    env:\n      group: \"nested\"\n      disabled: \"true\"\n# group: nope\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\nshared:\n  redis: {group: data, version: \"8\"}\n  mongodb: '8'\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nruntimeDirectory: 'var/run time'\nservices:\n  'api':\n    group: core\n    disabled: True\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  'web.v2':\n    group: \"core\"  # note: {group: nope}\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  # disabled: true\n  \"db_1\": {readiness: {kind: process}, group: 'core', env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "core",
+    "api",
+    "web.v2",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nruntimeDirectory: \"var/run time\"\nshared:\n  redis: '8'\n  mongodb:\n    version: \"8\"\n    group: 'data'\nservices:\n  \"api\":  # note: {group: nope}\n    disabled: false  # note: {group: nope}\n    env:  # note: {group: nope}\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  \"web.v2\":\n    group: 'infra'\n    run:\n      # disabled: true\n      argv: [\"true\"]\n    readiness: {kind: process}\n  \"db_1\": {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}}\n",
+  "services": [
+   "api",
+   "db_1",
+   "mongodb",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "web.v2"
+   ],
+   [
+    "data",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "# group: nope\nversion: 1  # note: {group: nope}\n# group: nope\nruntimeDirectory: \".rt\"\nservices:\n    'api': {readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, disabled: false}\nshared:\n    redis:  # note: {group: nope}\n        version: \"8\"\n        group: 'data'\n    mongodb: '8'\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "# disabled: true\nversion: 1  # note: {group: nope}\n\nruntimeDirectory: '.rt'\nservices:\n    \"api\":\n        group: core\n\n        run:  # note: {group: nope}\n            argv: [\"true\"]\n        readiness: {kind: process}\n    \"web.v2\":  # note: {group: nope}\n        group: \"tools\"\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        # disabled: true\n        readiness: {kind: process}  # note: {group: nope}\n    \"db_1\":\n        disabled: True\n        # disabled: true\n        group: 'infra'\n        env:  # note: {group: nope}\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\nshared:\n    redis:\n        version: \"8\"\n        group: 'data'\n",
+  "services": [
+   "api",
+   "db_1",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [
+   "db_1"
+  ],
+  "groups": [
+   [
+    "core",
+    "api"
+   ],
+   [
+    "tools",
+    "web.v2"
+   ],
+   [
+    "infra",
+    "db_1"
+   ],
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1  # note: {group: nope}\nruntimeDirectory: '.rt'  # note: {group: nope}\nshared:\n  redis: \"8\"\nservices:  # note: {group: nope}\n  api:\n    group: 'infra'  # note: {group: nope}\n    disabled: false\n    env:\n      group: \"nested\"\n      disabled: \"true\"\n# group: nope\n    run:\n      argv: [\"true\"]\n# group: nope\n    readiness: {kind: process}\n\n  web.v2:\n# group: nope\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "\nversion: 1  # note: {group: nope}\nruntimeDirectory: \"var/run time\"  # note: {group: nope}\nservices:\n    'api': {readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}, group: 'core', disabled: True}  # note: {group: nope}\n    web.v2:\n        group: \"tools\"\n        # disabled: true\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n# group: nope\n        run:  # note: {group: nope}\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "core",
+    "api"
+   ],
+   [
+    "tools",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nservices:\n    api: {run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}}\n    'web.v2': {run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}, group: infra}\nshared:\n    redis: {version: \"8\", group: core}\n    mongodb: {group: \"data\", version: \"8\"}\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "web.v2"
+   ],
+   [
+    "core",
+    "redis"
+   ],
+   [
+    "data",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n    api:\n        group: \"tools\"\n        disabled: false\n# group: nope\n        env:\n            group: \"nested\"  # note: {group: nope}\n            disabled: \"true\"\n        run:\n\n            argv: [\"true\"]\n        readiness: {kind: process}  # note: {group: nope}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1  # note: {group: nope}\nshared:\n    \"redis\":\n        version: \"8\"\n        group: infra\nservices:\n    'api':  # note: {group: nope}\n        disabled: false\n        env:\n            group: \"nested\"  # note: {group: nope}\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n\n        readiness: {kind: process}\n    'web.v2':  # note: {group: nope}\n        disabled: false\n        group: infra\n        run:\n            argv: [\"true\"]\n        # disabled: true\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "web.v2",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:  # note: {group: nope}\n  api:  # note: {group: nope}\n    group: tools\n# group: nope\n    env:\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  web.v2:  # note: {group: nope}\n    disabled: true\n# group: nope\n    run:\n      # disabled: true\n      argv: [\"true\"]  # note: {group: nope}\n    readiness: {kind: process}\n  db_1:\n\n    group: core\n    run:\n      argv: [\"true\"]  # note: {group: nope}\n    readiness: {kind: process}\nshared:\n  redis: {group: 'data', version: \"8\"}  # note: {group: nope}\n  mongodb: {group: \"infra\", version: \"8\"}\n",
+  "services": [
+   "api",
+   "db_1",
+   "mongodb",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "core",
+    "db_1"
+   ],
+   [
+    "data",
+    "redis"
+   ],
+   [
+    "infra",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n# group: nope\n    api: {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}, disabled: false, group: \"tools\"}\n    'web.v2':\n        group: \"tools\"  # note: {group: nope}\n        disabled: True\n        # disabled: true\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n\n        readiness: {kind: process}  # note: {group: nope}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "tools",
+    "api",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1  # note: {group: nope}\nservices:  # note: {group: nope}\n    \"api\":\n        group: 'tools'\n        run:\n            argv: [\"true\"]\n# group: nope\n        readiness: {kind: process}\nshared:\n    redis: {group: \"data\", version: \"8\"}\n",
+  "services": [
+   "api",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "\nversion: 1\nruntimeDirectory: .rt\n# group: nope\nservices:\n  'api':\n    group: 'tools'\n    run:\n      argv: [\"true\"]  # note: {group: nope}\n    readiness: {kind: process}\n  web.v2:\n    group: \"tools\"\n    env:\n\n      group: \"nested\"\n      disabled: \"true\"\n    run:  # note: {group: nope}\n      argv: [\"true\"]\n    readiness: {kind: process}\n  db_1:  # note: {group: nope}\n    disabled: false  # note: {group: nope}\n    group: infra\n    env:  # note: {group: nope}\n      group: \"nested\"\n      disabled: \"true\"\n    run:  # note: {group: nope}\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api",
+    "web.v2"
+   ],
+   [
+    "infra",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: .rt\nservices:\n  api: {disabled: true, run: {argv: [\"true\", \"a,b\", \"}\"]}, group: infra, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "infra",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n  'api': {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}, group: 'tools', readiness: {kind: process}}\n  \"web.v2\":\n# group: nope\n    run:\n      argv: [\"true\"]  # note: {group: nope}\n    readiness: {kind: process}\n  'db_1':\n    group: 'core'  # note: {group: nope}\n    env:  # note: {group: nope}\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "core",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nservices:  # note: {group: nope}\n# group: nope\n  'api': {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, group: tools, run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}}  # note: {group: nope}\n  \"web.v2\":\n    group: 'tools'\n    disabled: false  # note: {group: nope}\n    env:\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]  # note: {group: nope}\n    readiness: {kind: process}\nshared:\n\n  redis: {group: \"core\", version: \"8\"}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api",
+    "web.v2"
+   ],
+   [
+    "core",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nservices:\n    \"api\":\n        group: 'tools'\n        env:  # note: {group: nope}\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n# group: nope\n            argv: [\"true\"]\n        readiness: {kind: process}\n    'web.v2':\n\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n# group: nope\n            argv: [\"true\"]\n        readiness: {kind: process}\nshared:\n    redis: {group: 'infra', version: \"8\"}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "infra",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nshared:  # note: {group: nope}\n# group: nope\n    redis: {group: 'data', version: \"8\"}\nservices:\n    \"api\":\n        group: 'tools'\n\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:  # note: {group: nope}\n            argv: [\"true\"]\n        readiness: {kind: process}\n    'web.v2':\n        group: 'core'\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    \"db_1\":  # note: {group: nope}\n        # disabled: true\n        disabled: false\n        group: \"tools\"\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api",
+    "db_1"
+   ],
+   [
+    "core",
+    "web.v2"
+   ],
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n  api:\n    group: core\n    env:  # note: {group: nope}\n      group: \"nested\"\n      disabled: \"true\"\n    # disabled: true\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  web.v2: {run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}, group: 'infra'}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ],
+   [
+    "infra",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n    \"api\":\n        run:\n\n            argv: [\"true\"]  # note: {group: nope}\n        readiness: {kind: process}\n    web.v2: {disabled: True, run: {argv: [\"true\", \"a,b\", \"}\"]}, group: infra, readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "infra",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nruntimeDirectory: .rt\nservices:\n\n    'api':\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n# group: nope\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\nshared:\n    redis: {group: infra, version: \"8\"}\n",
+  "services": [
+   "api",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n    \"api\":\n        group: tools\n        disabled: false  # note: {group: nope}\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        # disabled: true\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n# group: nope\n    \"web.v2\":  # note: {group: nope}\n        group: \"core\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}  # note: {group: nope}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "core",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "# group: nope\nversion: 1\n# disabled: true\nservices:\n    api:\n        disabled: True  # note: {group: nope}\n        env:\n            group: \"nested\"\n            disabled: \"true\"  # note: {group: nope}\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    'web.v2': {readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, group: tools, run: {argv: [\"true\", \"a,b\", \"}\"]}}\nshared:\n    redis: {version: \"8\", group: 'infra'}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "tools",
+    "web.v2"
+   ],
+   [
+    "infra",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1  # note: {group: nope}\nruntimeDirectory: 'var/run time'\nservices:\n  \"api\":\n    group: 'infra'\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  \"web.v2\":\n    disabled: true\n    run:\n      # disabled: true\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "infra",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nruntimeDirectory: var/run time\nservices:\n  api: {group: 'infra', readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}}\nshared:\n  'redis':\n    version: \"8\"\n    group: \"data\"\n  mongodb:\n    version: \"8\"\n    group: 'data'\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "api"
+   ],
+   [
+    "data",
+    "redis",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "\nversion: 1\nruntimeDirectory: .rt\n\nshared:\n    redis: '8'\n    mongodb: {version: \"8\", group: 'infra'}\nservices:  # note: {group: nope}\n    \"api\": {run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}, group: 'infra'}  # note: {group: nope}\n    'web.v2': {run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}}\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "api",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n  # disabled: true\n  'api':\n    group: tools\n    run:\n\n      argv: [\"true\"]  # note: {group: nope}\n# group: nope\n    readiness: {kind: process}\n\n  \"web.v2\":\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}  # note: {group: nope}\n  \"db_1\":\n    env:\n# group: nope\n      group: \"nested\"\n      disabled: \"true\"\n\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\n\nruntimeDirectory: \".rt\"\nservices:\n    \"api\": {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}, group: \"tools\", run: {argv: [\"true\", \"a,b\", \"}\"]}}\n    \"web.v2\":\n        disabled: false\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            # disabled: true\n            argv: [\"true\"]\n        readiness: {kind: process}\n    \"db_1\":\n        group: \"core\"  # note: {group: nope}\n\n        run:  # note: {group: nope}\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "core",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n    \"api\":\n        group: 'tools'\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    \"web.v2\":\n        group: 'tools'\n        run:\n            # disabled: true\n            argv: [\"true\"]\n        readiness: {kind: process}\n    db_1: {disabled: false, readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\n\nshared:\n  redis: {group: 'infra', version: \"8\"}\nservices:\n  'api':\n    disabled: true\n    group: core\n\n    env:\n      group: \"nested\"\n      disabled: \"true\"\n    run:  # note: {group: nope}\n      # disabled: true\n      argv: [\"true\"]  # note: {group: nope}\n\n    readiness: {kind: process}\n  \"web.v2\":\n    group: 'infra'  # note: {group: nope}\n    disabled: false\n    env:\n      group: \"nested\"\n      disabled: \"true\"\n    # disabled: true\n    run:\n# group: nope\n      argv: [\"true\"]\n# group: nope\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "core",
+    "api"
+   ],
+   [
+    "infra",
+    "web.v2",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\n# group: nope\nservices:\n  \"api\":\n    group: 'tools'\n    disabled: true\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  web.v2:\n# group: nope\n    disabled: True\n    # disabled: true\n    group: \"tools\"\n    env:\n# group: nope\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n\n      argv: [\"true\"]\n    readiness: {kind: process}\nshared:\n  redis: {group: core, version: \"8\"}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [
+   "api",
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "tools",
+    "api",
+    "web.v2"
+   ],
+   [
+    "core",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: \".rt\"  # note: {group: nope}\nshared:\n    redis: '8'\n    mongodb: {group: \"core\", version: \"8\"}\nservices:\n    \"api\": {run: {argv: [\"true\", \"a,b\", \"}\"]}, group: tools, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}}\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "core",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "# group: nope\nversion: 1\nruntimeDirectory: \".rt\"  # note: {group: nope}\nservices:\n    'api':\n        group: core\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    'web.v2':\n        group: \"infra\"\n        # disabled: true\n        run:\n# group: nope\n            argv: [\"true\"]\n        readiness: {kind: process}\n    db_1: {run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, group: \"infra\"}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ],
+   [
+    "infra",
+    "web.v2",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "# group: nope\nversion: 1\nruntimeDirectory: var/run time\nservices:\n    \"api\":  # note: {group: nope}\n        group: core\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    web.v2:  # note: {group: nope}\n        # disabled: true\n        env:\n            group: \"nested\"  # note: {group: nope}\n            disabled: \"true\"  # note: {group: nope}\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}  # note: {group: nope}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nservices:\n  'api': {group: \"core\", env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}}\n  web.v2:\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\nshared:  # note: {group: nope}\n  redis: \"8\"\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nservices:\n    'api': {run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}}\n    # disabled: true\n    'web.v2':\n        # disabled: true\n        disabled: false\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\nshared:\n    'redis':\n        version: \"8\"\n        group: \"data\"\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "data",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nshared:\n    redis: {group: core, version: \"8\"}\n    \"mongodb\":\n        version: \"8\"\n        group: data\nservices:\n    api:\n        group: 'core'\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api",
+    "redis"
+   ],
+   [
+    "data",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n\n  \"api\": {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, readiness: {kind: process}, run: {argv: [\"true\", \"a,b\", \"}\"]}, group: core, disabled: false}  # note: {group: nope}\n  web.v2: {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}, group: 'infra'}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ],
+   [
+    "infra",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: var/run time\nservices:\n  api:\n    # disabled: true\n    group: 'core'\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  'web.v2':\n    group: tools\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "core",
+    "api"
+   ],
+   [
+    "tools",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nruntimeDirectory: var/run time\nservices:\n  \"api\": {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}, disabled: false, readiness: {kind: process}}\n# group: nope\n  web.v2:  # note: {group: nope}\n    group: 'tools'\n    env:  # note: {group: nope}\n# group: nope\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nservices:\n  \"api\":\n    group: \"core\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  web.v2:\n    env:\n      group: \"nested\"\n      disabled: \"true\"\n    run:  # note: {group: nope}\n      argv: [\"true\"]\n# group: nope\n    readiness: {kind: process}\n  db_1:  # note: {group: nope}\n    disabled: true\n    env:\n\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]  # note: {group: nope}\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [
+   "db_1"
+  ],
+  "groups": [
+   [
+    "core",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n    \"api\":\n        group: 'infra'  # note: {group: nope}\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    'web.v2':\n        group: core\n        disabled: true\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n# group: nope\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n    'db_1':\n        disabled: false\n        # disabled: true\n        group: core  # note: {group: nope}\n        run:\n            # disabled: true\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "infra",
+    "api"
+   ],
+   [
+    "core",
+    "web.v2",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "\nversion: 1\nruntimeDirectory: \"var/run time\"\nshared:  # note: {group: nope}\n  redis: {version: \"8\", group: 'core'}\n# group: nope\nservices:\n  api:\n    group: tools  # note: {group: nope}\n    run:\n      argv: [\"true\"]  # note: {group: nope}\n\n    readiness: {kind: process}\n  'web.v2':\n    disabled: True\n    group: \"core\"\n    run:\n\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "tools",
+    "api"
+   ],
+   [
+    "core",
+    "web.v2",
+    "redis"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "# disabled: true\nversion: 1\nservices:  # note: {group: nope}\n  'api':\n    env:\n      group: \"nested\"\n\n      disabled: \"true\"\n    run:\n# group: nope\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [],
+  "groups": [],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nruntimeDirectory: \"var/run time\"\nservices:\n  api:\n    group: \"tools\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}  # note: {group: nope}\n  web.v2:\n    group: 'tools'\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  \"db_1\":\n    group: \"core\"  # note: {group: nope}\n    run:\n\n      argv: [\"true\"]\n    readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "tools",
+    "api",
+    "web.v2"
+   ],
+   [
+    "core",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nruntimeDirectory: var/run time\nservices:\n  api:\n    group: 'core'\n    disabled: True\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n  \"web.v2\": {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}, group: 'core', readiness: {kind: process}}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "core",
+    "api",
+    "web.v2"
+   ]
+  ],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nservices:\n  # disabled: true\n  'api': {env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}, group: \"infra\"}  # note: {group: nope}\n  \"web.v2\": {readiness: {kind: process}, group: core, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, run: {argv: [\"true\", \"a,b\", \"}\"]}}\n  db_1: {group: infra, run: {argv: [\"true\", \"a,b\", \"}\"]}, readiness: {kind: process}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}}\nshared:\n  'redis':\n    version: \"8\"\n    group: \"infra\"\n  mongodb: {group: 'core', version: \"8\"}\n",
+  "services": [
+   "api",
+   "db_1",
+   "mongodb",
+   "redis",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "api",
+    "db_1",
+    "redis"
+   ],
+   [
+    "core",
+    "web.v2",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yaml",
+  "yaml": "version: 1\nruntimeDirectory: .rt\n# disabled: true\nservices:  # note: {group: nope}\n    'api':\n        env:\n            group: \"nested\"\n            disabled: \"true\"\n        run:\n            argv: [\"true\"]\n        # disabled: true\n        readiness: {kind: process}\n    'web.v2': {run: {argv: [\"true\", \"a,b\", \"}\"]}, env: {group: \"no\", disabled: \"true\", X: \"a, group: b}\"}, group: 'core', readiness: {kind: process}, disabled: True}\n    db_1:\n        group: 'infra'\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "db_1",
+   "web.v2"
+  ],
+  "disabled": [
+   "web.v2"
+  ],
+  "groups": [
+   [
+    "core",
+    "web.v2"
+   ],
+   [
+    "infra",
+    "db_1"
+   ]
+  ],
+  "runtimeDirectory": ".rt"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1  # note: {group: nope}\nshared:\n\n    redis: {version: \"8\", group: 'infra'}\n    'mongodb':\n        version: \"8\"\n        group: 'core'\nservices:\n    'api':\n        group: \"infra\"\n        env:  # note: {group: nope}\n            group: \"nested\"  # note: {group: nope}\n            disabled: \"true\"  # note: {group: nope}\n        run:  # note: {group: nope}\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api",
+   "mongodb",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [
+   [
+    "infra",
+    "api",
+    "redis"
+   ],
+   [
+    "core",
+    "mongodb"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nruntimeDirectory: var/run time\n\nservices:\n  api:\n    env:\n      group: \"nested\"\n      # disabled: true\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\n\n  \"web.v2\":\n    env:\n      group: \"nested\"\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n# group: nope\n    readiness: {kind: process}  # note: {group: nope}\n",
+  "services": [
+   "api",
+   "web.v2"
+  ],
+  "disabled": [],
+  "groups": [],
+  "runtimeDirectory": "var/run time"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n    api:\n# group: nope\n        disabled: true\n        group: \"infra\"\n        env:  # note: {group: nope}\n            group: \"nested\"\n            disabled: \"true\"  # note: {group: nope}\n        run:\n            argv: [\"true\"]\n        readiness: {kind: process}\n",
+  "services": [
+   "api"
+  ],
+  "disabled": [
+   "api"
+  ],
+  "groups": [
+   [
+    "infra",
+    "api"
+   ]
+  ],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ },
+ {
+  "file": "hearth.yml",
+  "yaml": "version: 1\nservices:\n  \"api\":\n    env:\n      group: \"nested\"  # note: {group: nope}\n      disabled: \"true\"\n    run:\n      argv: [\"true\"]\n    readiness: {kind: process}\nshared:\n  redis: '8'\n",
+  "services": [
+   "api",
+   "redis"
+  ],
+  "disabled": [],
+  "groups": [],
+  "runtimeDirectory": ".hearth/runtime-v1"
+ }
+]

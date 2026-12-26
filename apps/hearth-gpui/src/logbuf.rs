@@ -199,7 +199,10 @@ fn service_id_ok(service: &str) -> bool {
 /// The runtime directory a project daemon writes to: `runtimeDirectory:` from
 /// its `hearth.yaml`, else `.hearth/runtime-v1` under the root.
 pub fn runtime_directory(root: &Path) -> PathBuf {
-    let yaml = std::fs::read_to_string(root.join("hearth.yaml")).unwrap_or_default();
+    let yaml = ["hearth.yaml", "hearth.yml"]
+        .iter()
+        .find_map(|name| std::fs::read_to_string(root.join(name)).ok())
+        .unwrap_or_default();
     for raw in yaml.lines() {
         if raw.starts_with([' ', '\t', '#']) {
             continue;
@@ -207,7 +210,12 @@ pub fn runtime_directory(root: &Path) -> PathBuf {
         let Some(rest) = raw.trim().strip_prefix("runtimeDirectory:") else {
             continue;
         };
-        let value = rest.trim().trim_matches(['"', '\'']);
+        let value = match rest.trim() {
+            quoted if quoted.starts_with(['"', '\'']) => {
+                quoted[1..].split(&quoted[..1]).next().unwrap_or("")
+            }
+            plain => plain.split(" #").next().unwrap_or("").trim_end(),
+        };
         if value.is_empty() || value.contains('\0') {
             break;
         }
@@ -532,7 +540,8 @@ fn scan_escape(bytes: &[u8], start: usize) -> (usize, Option<String>) {
         }
         return (bytes.len(), None);
     }
-    ((next + 1).min(bytes.len()), None)
+    // Drop the one ASCII byte after ESC; a longer character is kept whole.
+    (next + usize::from(bytes[next].is_ascii()), None)
 }
 
 fn is_sgr_param(byte: u8) -> bool {
@@ -739,6 +748,126 @@ mod tests {
         assert_eq!(grown.lines.last().map(String::as_str), Some("B234567"));
         assert_ne!(grown.lines[0], "A000000");
         assert_eq!(grown.lines.len() + grown.dropped, first.lines.len() + extra);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// xorshift: the same cases on every run.
+    fn random(seed: &mut u64, below: usize) -> usize {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        (*seed % below as u64) as usize
+    }
+
+    /// A service may print anything. Escape sequences, whole or cut short, next
+    /// to any character never stop the window, and every colour span lies on
+    /// whole characters of its line.
+    #[test]
+    fn any_output_decodes_into_whole_characters() {
+        const PARTS: [&str; 26] = [
+            "\x1b",
+            "[",
+            "]",
+            "(",
+            "0",
+            "1",
+            "3",
+            "38",
+            "48",
+            ";",
+            "5",
+            "2",
+            "255",
+            "999999999999",
+            "m",
+            "K",
+            "\\",
+            "\x07",
+            "\n",
+            "\r",
+            " ",
+            "a",
+            "é",
+            "₫",
+            "🙂",
+            "\x1b[31m",
+        ];
+        let mut seed = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..200_000 {
+            let text: String = (0..random(&mut seed, 14))
+                .map(|_| PARTS[random(&mut seed, PARTS.len())])
+                .collect();
+            let decoded = decode_log(&text);
+            assert_eq!(decoded.lines.len(), decoded.paints.len(), "{text:?}");
+            for (line, paints) in decoded.lines.iter().zip(&decoded.paints) {
+                assert!(!line.contains(['\x1b', '\n', '\r']), "{text:?}");
+                let mut from = 0;
+                for paint in paints {
+                    assert!(
+                        from <= paint.start && paint.start < paint.end && paint.end <= line.len(),
+                        "{text:?} {paints:?}"
+                    );
+                    assert!(line.is_char_boundary(paint.start) && line.is_char_boundary(paint.end));
+                    from = paint.end;
+                }
+            }
+        }
+    }
+
+    /// Reading a log page by page, while the service keeps writing, shows the
+    /// lines that are in the file: none twice, none missing, none cut.
+    #[test]
+    fn paging_up_and_following_show_the_file_as_it_is() {
+        let dir = temp("paging");
+        let path = dir.join("web.log");
+        let mut seed = 0x2545_F491_4F6C_DD1D;
+        for run in 0..60 {
+            let mut text = String::new();
+            let mut number = 0;
+            let mut more = |seed: &mut u64, text: &mut String| {
+                for _ in 0..random(seed, 30) + 1 {
+                    let width = random(seed, 50);
+                    text.push_str(&format!("{number} {}\n", "đ".repeat(width)));
+                    number += 1;
+                }
+            };
+            more(&mut seed, &mut text);
+            write(&path, &text);
+            // At least one line: a line longer than a page is shown from its middle.
+            let size = 128 + random(&mut seed, 600) as u64;
+            let mut shown = page(fetch_tail(&path, size));
+            for step in 0..20 {
+                match random(&mut seed, 3) {
+                    0 => {
+                        more(&mut seed, &mut text);
+                        write(&path, &text);
+                    }
+                    1 => match fetch_refresh(&path, size, shown.origin, shown.end) {
+                        LogFetch::Page(next) => shown = next,
+                        LogFetch::Same => assert_eq!(shown.end, text.len() as u64),
+                        other => panic!("{other:?}"),
+                    },
+                    _ => match fetch_earlier(&path, size, shown.origin, shown.end) {
+                        LogFetch::Page(next) => {
+                            assert!(next.origin < shown.origin);
+                            shown = next;
+                        }
+                        LogFetch::Exhausted => assert_eq!(shown.origin, 0),
+                        other => panic!("{other:?}"),
+                    },
+                }
+                let span = &text[shown.origin as usize..shown.end as usize];
+                assert!(
+                    shown.origin == 0 || text.as_bytes()[shown.origin as usize - 1] == b'\n',
+                    "run {run} step {step}: the window opens inside a line"
+                );
+                assert_eq!(
+                    shown.lines,
+                    span.lines().collect::<Vec<_>>(),
+                    "run {run} step {step}"
+                );
+            }
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

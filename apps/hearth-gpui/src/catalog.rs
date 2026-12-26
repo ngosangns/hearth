@@ -13,59 +13,79 @@ pub struct Catalog {
     pub services: Vec<String>,
 }
 
+/// A line parser for the few keys the window needs. It takes block and one-line
+/// flow entries at any indentation; `testdata/catalogs.json`, generated from the
+/// daemon's own parser, holds it to what the daemon reads.
 pub fn parse_catalog(text: &str) -> Catalog {
     let mut catalog = Catalog::default();
     let mut group_of = std::collections::HashMap::<String, String>::new();
     let mut section = "";
     let mut entry = String::new();
+    // The indentation of the entries in this section, and of the current
+    // entry's own keys. Deeper lines belong to `env:`, `run:` and the like.
+    let (mut entry_indent, mut key_indent) = (None, None);
     for raw in text.lines() {
-        let line = raw.trim_end();
-        if line.is_empty() || line.trim_start().starts_with('#') {
+        let line = uncomment(raw).trim_end();
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() {
             continue;
         }
-        let indent = line.chars().take_while(|ch| *ch == ' ').count();
-        let trimmed = line.trim();
-        if indent == 0 && trimmed.ends_with(':') {
-            section = match trimmed.trim_end_matches(':') {
-                "services" => "services",
-                "shared" => "shared",
+        let indent = line.len() - trimmed.len();
+        if indent == 0 {
+            section = match trimmed {
+                "services:" => "services",
+                "shared:" => "shared",
                 _ => "",
             };
             entry.clear();
+            entry_indent = None;
             continue;
         }
-        match section {
-            "services" if indent == 2 && trimmed.ends_with(':') => {
-                entry = bare_name(trimmed.trim_end_matches(':'));
-                if !entry.is_empty() && !catalog.services.iter().any(|item| item == &entry) {
-                    catalog.services.push(entry.clone());
-                }
+        if section.is_empty() {
+            continue;
+        }
+        let Some((key, value)) = key_value(trimmed) else {
+            continue;
+        };
+        let level = *entry_indent.get_or_insert(indent);
+        let mut keys = Vec::new();
+        if indent == level {
+            entry = bare_name(key);
+            key_indent = None;
+            if entry.is_empty() {
+                continue;
             }
-            "services" if indent >= 4 && !entry.is_empty() => {
-                if trimmed == "disabled: true" {
-                    if !catalog.disabled.iter().any(|item| item == &entry) {
+            let names = if section == "shared" {
+                &mut catalog.shared
+            } else {
+                &mut catalog.services
+            };
+            if !names.contains(&entry) {
+                names.push(entry.clone());
+            }
+            if let Some(inner) = value.strip_prefix('{') {
+                keys = flow_entries(inner);
+            }
+        } else if !entry.is_empty() && indent == *key_indent.get_or_insert(indent) {
+            keys.push((key, value));
+        }
+        for (key, value) in keys {
+            match bare_name(key).as_str() {
+                "disabled" if matches!(value, "true" | "True" | "TRUE") => {
+                    if !catalog.disabled.contains(&entry) {
                         catalog.disabled.push(entry.clone());
                     }
-                } else if let Some(group) = group_value(trimmed) {
-                    group_of.insert(entry.clone(), group);
                 }
+                "group" => {
+                    let name = bare_name(value);
+                    // The daemon rejects an empty, spaced, or reserved name, so
+                    // a config that carries one never loads.
+                    if !name.is_empty() && name != "all" && !name.contains(char::is_whitespace) {
+                        group_of.insert(entry.clone(), name);
+                    }
+                }
+                _ => {}
             }
-            "shared" if indent == 2 => {
-                let (name, rest) = trimmed.split_once(':').unwrap_or((trimmed, ""));
-                entry = bare_name(name);
-                if !entry.is_empty() && !catalog.shared.iter().any(|item| item == &entry) {
-                    catalog.shared.push(entry.clone());
-                }
-                if let Some(group) = group_value(rest.trim()) {
-                    group_of.insert(entry.clone(), group);
-                }
-            }
-            "shared" if indent >= 4 && !entry.is_empty() => {
-                if let Some(group) = group_value(trimmed) {
-                    group_of.insert(entry.clone(), group);
-                }
-            }
-            _ => {}
         }
     }
     // The daemon derives groups from its service list: project services in
@@ -87,29 +107,63 @@ pub fn parse_catalog(text: &str) -> Catalog {
     catalog
 }
 
-fn bare_name(raw: &str) -> String {
-    raw.trim().trim_matches('"').trim_matches('\'').to_string()
+/// The line without its comment: a `#` that starts it or follows a space,
+/// outside quotes.
+fn uncomment(line: &str) -> &str {
+    let mut quote = None;
+    let mut space = true;
+    for (at, ch) in line.char_indices() {
+        match quote {
+            Some(open) if ch == open => quote = None,
+            Some(_) => {}
+            None if ch == '#' && space => return &line[..at],
+            None if (ch == '"' || ch == '\'') && (space || line[..at].ends_with(['{', '['])) => {
+                quote = Some(ch)
+            }
+            None => {}
+        }
+        space = ch.is_whitespace();
+    }
+    line
 }
 
-/// The value of a `group:` key on this line, either as the block key or inside
-/// a one-line flow map (`{ version: "8", group: infra }`).
-fn group_value(line: &str) -> Option<String> {
-    let rest = match line.strip_prefix("group:") {
-        Some(rest) => rest,
-        None => line
-            .strip_prefix('{')?
-            .split_once(", group:")
-            .map(|(_, rest)| rest)?,
-    };
-    let raw = rest.split([',', '}']).next().unwrap_or("");
-    let raw = raw.split(" #").next().unwrap_or("");
-    let name = bare_name(raw);
-    // The daemon rejects an empty, spaced, or reserved name, so a config that
-    // carries one never loads. Do not draw a group it would not serve.
-    if name.is_empty() || name == "all" || name.contains(char::is_whitespace) {
-        return None;
+/// `key: value`, with the value empty for a key that opens a block.
+fn key_value(text: &str) -> Option<(&str, &str)> {
+    match text.split_once(": ") {
+        Some((key, value)) => Some((key, value.trim())),
+        None => text.strip_suffix(':').map(|key| (key, "")),
     }
-    Some(name)
+}
+
+/// The top-level `key: value` pairs of a one-line flow map, after its `{`.
+fn flow_entries(inner: &str) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let (mut depth, mut quote, mut from) = (0, None, 0);
+    for (at, ch) in inner.char_indices() {
+        match quote {
+            Some(open) if ch == open => quote = None,
+            Some(_) => {}
+            None => match ch {
+                '"' | '\'' => quote = Some(ch),
+                '{' | '[' => depth += 1,
+                ']' => depth -= 1,
+                '}' if depth > 0 => depth -= 1,
+                ',' | '}' if depth == 0 => {
+                    out.extend(key_value(inner[from..at].trim()));
+                    from = at + 1;
+                    if ch == '}' {
+                        break;
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+    out
+}
+
+fn bare_name(raw: &str) -> String {
+    raw.trim().trim_matches('"').trim_matches('\'').to_string()
 }
 
 /// Ids to draw when `status --json` is not a catalog. Shared names come first,
@@ -380,6 +434,54 @@ mod tests {
         let ungrouped = service_groups_hiding(&ids, &[], &[]);
         assert_eq!(ungrouped[0].title, "Services");
         assert!(!ungrouped[0].actions);
+    }
+
+    #[test]
+    fn reads_what_the_daemon_reads() {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Fixture {
+            yaml: String,
+            services: Vec<String>,
+            disabled: Vec<String>,
+            groups: Vec<Vec<String>>,
+            file: String,
+            runtime_directory: String,
+        }
+        let root = std::env::temp_dir().join(format!("hearth-fixtures-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let fixtures: Vec<Fixture> =
+            serde_json::from_str(include_str!("../testdata/catalogs.json")).unwrap();
+        assert!(fixtures.len() > 100);
+        for fixture in fixtures {
+            let catalog = parse_catalog(&fixture.yaml);
+            let mut services = offline_ids(&catalog);
+            services.sort();
+            assert_eq!(services, fixture.services, "\n{}", fixture.yaml);
+            let mut disabled = catalog.disabled.clone();
+            disabled.sort();
+            assert_eq!(disabled, fixture.disabled, "\n{}", fixture.yaml);
+            let groups: Vec<Vec<String>> = catalog
+                .groups
+                .iter()
+                .map(|(name, members)| {
+                    std::iter::once(name.clone())
+                        .chain(members.clone())
+                        .collect()
+                })
+                .collect();
+            assert_eq!(groups, fixture.groups, "\n{}", fixture.yaml);
+            let path = root.join(&fixture.file);
+            std::fs::write(&path, &fixture.yaml).unwrap();
+            assert_eq!(
+                crate::logbuf::runtime_directory(&root),
+                root.join(&fixture.runtime_directory),
+                "\n{}",
+                fixture.yaml
+            );
+            std::fs::remove_file(path).unwrap();
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     fn names<'a>(group: &'a ServiceGroup, ids: &'a [String]) -> (&'a str, Vec<&'a str>) {

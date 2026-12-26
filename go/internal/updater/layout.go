@@ -186,9 +186,11 @@ func publishLink(l layout, versioned string) (linkBackup, error) {
 		}
 		backup = linkBackup{kind: linkBackupSymlink, target: target}
 	case info.Mode().IsRegular():
+		// A second name, not a move: the command stays in place until the
+		// symlink is renamed over it.
 		aside := uniqueAside(l.dir)
-		if err := os.Rename(l.link, aside); err != nil {
-			return linkBackup{}, fmt.Errorf("cannot move %s aside: %v", l.link, err)
+		if err := os.Link(l.link, aside); err != nil {
+			return linkBackup{}, fmt.Errorf("cannot keep a copy of %s: %v", l.link, err)
 		}
 		backup = linkBackup{kind: linkBackupRenamedFile, aside: aside}
 	default:
@@ -213,10 +215,14 @@ func restoreLink(link string, backup linkBackup) error {
 	case linkBackupSymlink:
 		return placeSymlink(link, backup.target)
 	default:
-		if _, err := os.Lstat(link); err == nil {
-			if err := os.Remove(link); err != nil {
-				return fmt.Errorf("cannot remove %s: %v", link, err)
-			}
+		// The file may still be at link (nothing was renamed over it): then
+		// there is only the second name to drop.
+		kept, err := fileID(backup.aside)
+		if err != nil || kept == nil {
+			return fmt.Errorf("cannot restore %s: %s is gone", link, backup.aside)
+		}
+		if now, err := fileID(link); err == nil && sameFileID(now, kept) {
+			return os.Remove(backup.aside)
 		}
 		if err := os.Rename(backup.aside, link); err != nil {
 			return fmt.Errorf("cannot restore %s: %v", link, err)

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Fixed:** the window stopped when a service printed an escape byte followed by a non-English letter or symbol.
+- **Fixed:** the window showed no or wrong groups, disabled and shared services for a `hearth.yaml` written with other indentation, one-line entries or trailing comments, and read the wrong runtime directory with a trailing comment or a `hearth.yml`.
+- **Fixed:** a non-English letter or symbol that a read cut in two could be written to a service log as broken characters.
+- **Fixed:** after a failed log rotation, one log generation could name two different files, so a log view could show the wrong lines.
+- **Fixed:** a password in a URL was shown in full when it held `@`, `:` and some other characters.
+- **Fixed:** a shared-registry change whose write failed stayed in memory, so what the daemon reported no longer matched the file.
+- **Fixed:** while `hearth update` replaced a `hearth` that is a plain file, the command was missing for a moment.
+- **Fixed:** a very large duration in the catalog wrapped round to a small one; it is now refused.
+- **Fixed:** a `hearth.json` with text after its value loaded as if the text were not there; it is now refused.
 - **Fixed:** `shared remove` said it had removed a service when a folder could not be deleted. It now names the folder.
 - **Fixed:** a shared service whose name differs only in capitals from a registered one shared its folder on a Mac, so removing one deleted the other's data. Such a name is now refused, and `shared remove` keeps a folder another service uses.
 - **Fixed:** the hidden folder a killed `hearth update` left in `~/Applications` is removed by a later update, after a day.

@@ -212,6 +212,33 @@ func (s *CursorLogStore) load() {
 		}
 	}
 	s.reconcileRotationJournals()
+	s.reconcileRotatedFiles()
+}
+
+// reconcileRotatedFiles takes each generation past every rotated file on disk.
+// The rename is the rotation; a write of streams.json or of the journal that
+// failed afterwards must not hand an old number to a new file.
+func (s *CursorLogStore) reconcileRotatedFiles() {
+	entries, err := os.ReadDir(s.directory)
+	if err != nil {
+		return
+	}
+	s.genMu.Lock()
+	defer s.genMu.Unlock()
+	for _, e := range entries {
+		cut := strings.LastIndex(e.Name(), ".log.")
+		if cut < 0 {
+			continue
+		}
+		generation, err := strconv.ParseUint(e.Name()[cut+len(".log."):], 10, 64)
+		if err != nil {
+			continue
+		}
+		serviceID := e.Name()[:cut]
+		if generation >= s.rotationGenerations[serviceID] {
+			s.rotationGenerations[serviceID] = generation + 1
+		}
+	}
 }
 
 func (s *CursorLogStore) reconcileRotationJournals() {
@@ -324,6 +351,11 @@ func (s *CursorLogStore) rotate(serviceID string) error {
 	if err := os.Rename(path, rotatedPath); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	// From here the old file is gone from path, so the number moves with it
+	// whatever fails next.
+	s.genMu.Lock()
+	s.rotationGenerations[serviceID] = journal.ToGeneration
+	s.genMu.Unlock()
 	journal.Phase = "committed"
 	if text, err := json.Marshal(&journal); err == nil {
 		if err := s.io.WriteFile(journalPath, string(text)); err != nil {

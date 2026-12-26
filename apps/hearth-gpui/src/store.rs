@@ -359,4 +359,98 @@ mod tests {
         );
         let _ = fs::remove_dir_all(file.parent().unwrap());
     }
+
+    /// Two windows add, trust and remove at random, each with its own stale
+    /// copy of the list. The file always equals a plain list of the changes.
+    #[test]
+    fn two_windows_against_a_plain_list() {
+        let (file, one, _) = temp_list("model");
+        let base = one.parent().unwrap().to_path_buf();
+        let folders: Vec<String> = (0..4)
+            .map(|index| {
+                let folder = base.join(format!("folder-{index}"));
+                fs::create_dir_all(&folder).unwrap();
+                normalize(folder.to_str().unwrap()).unwrap()
+            })
+            .collect();
+        let mut windows = [Vec::new(), Vec::new()];
+        // (path, trusted), in the order added.
+        let mut want: Vec<(String, bool)> = Vec::new();
+        let mut seed: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut next = |below: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % below as u64) as usize
+        };
+        for _ in 0..300 {
+            let rows: &mut Vec<Workspace> = &mut windows[next(2)];
+            let folder = folders[next(folders.len())].clone();
+            // What this window last saw, which may be gone by now.
+            let seen = rows
+                .iter()
+                .find(|row| row.path == folder)
+                .map(|row| row.id.clone());
+            let current = load(&file)
+                .unwrap()
+                .iter()
+                .any(|row| Some(&row.id) == seen.as_ref());
+            match next(3) {
+                0 => {
+                    let (row, created) = add(&file, rows, &folder).unwrap();
+                    assert_eq!(created, !want.iter().any(|(path, _)| *path == folder));
+                    assert_eq!(row.path, folder);
+                    if created {
+                        want.push((folder, false));
+                    }
+                }
+                1 => {
+                    let Some(id) = seen else { continue };
+                    assert_eq!(trust(&file, rows, &id).is_ok(), current);
+                    if current {
+                        want.iter_mut().find(|(path, _)| *path == folder).unwrap().1 = true;
+                    }
+                }
+                _ => {
+                    let Some(id) = seen else { continue };
+                    remove(&file, rows, &id).unwrap();
+                    if current {
+                        want.retain(|(path, _)| *path != folder);
+                    }
+                }
+            }
+            let got: Vec<(String, bool)> = load(&file)
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.path, row.trusted))
+                .collect();
+            assert_eq!(got, want);
+        }
+        let _ = fs::remove_dir_all(base);
+    }
+
+    /// The `addedAt` text for every day up to the year 2517.
+    #[test]
+    fn every_day_is_written_as_its_date() {
+        let (mut year, mut month, mut day) = (1970u64, 1, 1);
+        for index in 0..200_000u64 {
+            let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+            assert_eq!(
+                format_unix(index * 86_400 + 45_296),
+                format!("{year:04}-{month:02}-{day:02}T12:34:56Z")
+            );
+            let length = match month {
+                2 => 28 + u64::from(leap),
+                4 | 6 | 9 | 11 => 30,
+                _ => 31,
+            };
+            day += 1;
+            if day > length {
+                (day, month) = (1, month + 1);
+            }
+            if month > 12 {
+                (month, year) = (1, year + 1);
+            }
+        }
+    }
 }
