@@ -100,6 +100,26 @@ jobs:
           name: uat-recordings
           path: ${{ runner.temp }}/uat
 
+  # Package tests plus the UAT binary, against the floor in go/coverage-floor.
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - name: Install lsof and nc
+        run: |
+          if ! command -v lsof >/dev/null || ! command -v nc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y lsof netcat-openbsd
+          fi
+      - run: scripts/coverage.sh "$RUNNER_TEMP/coverage"
+
   # hearth manages processes on macOS, so process groups, `ps`/`lsof` parsing, reaping, sessions
   # and the daemon lifecycle are also run there. Hosted Intel label: arm64 jobs often went
   # unacquired.

@@ -181,9 +181,11 @@ func TestDockerServiceLifecycle(t *testing.T) {
 		t.Fatalf("daemon restart ran compose up again (%d -> %d)", ups, got)
 	}
 
-	// Someone removes the container: it must not stay ready.
+	// Someone removes the container: it must not stay ready. Which of the three
+	// it becomes depends on whether the watcher or a status request sees it
+	// first; all three can be started again.
 	os.Remove(container)
-	s.waitState("cache", "stopped", "failed")
+	s.waitState("cache", "stopped", "failed", "orphaned")
 
 	s.ok("start cache --wait")
 	s.waitState("cache", "ready")
