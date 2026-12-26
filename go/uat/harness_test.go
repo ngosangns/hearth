@@ -45,7 +45,11 @@ func run(m *testing.M) int {
 	work, _ = filepath.EvalSymlinks(work)
 	defer os.RemoveAll(work)
 	bin = filepath.Join(work, "bin", "hearth")
-	build := exec.Command("go", "build", "-trimpath", "-ldflags", "-X main.version="+version, "-o", bin, "../cmd/hearth")
+	args := []string{"build", "-trimpath", "-ldflags", "-X main.version=" + version, "-o", bin}
+	if os.Getenv("HEARTH_UAT_COVERDIR") != "" {
+		args = append(args, "-cover", "-coverpkg=../...")
+	}
+	build := exec.Command("go", append(args, "../cmd/hearth")...)
 	build.Stderr = os.Stderr
 	if err := build.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "build:", err)
@@ -113,6 +117,9 @@ func newSandbox(t *testing.T, config string) *sandbox {
 		}
 	}
 	s.env = []string{"HOME=" + s.home, "PATH=" + os.Getenv("PATH"), "SHELL=/bin/sh", "TERM=xterm", "TMPDIR=" + base}
+	if dir := os.Getenv("HEARTH_UAT_COVERDIR"); dir != "" {
+		s.env = append(s.env, "GOCOVERDIR="+dir)
+	}
 	name := strings.NewReplacer("/", "_", " ", "_").Replace(t.Name())
 	s.cast, err = os.Create(filepath.Join(outDir, name+".cast"))
 	if err != nil {
