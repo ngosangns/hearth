@@ -390,10 +390,10 @@ def at(name):
     return found["x"], found["y"]
 
 
-def web_state():
+def web_state(service="web"):
     rows = json.loads(cli("status", "--json").stdout)["services"]
     return next(row["actualState"] if "actualState" in row else row["state"]
-                for row in rows if row["serviceId"] == "web")
+                for row in rows if row["serviceId"] == service)
 
 
 def clicks():
@@ -484,11 +484,22 @@ def keyboard_only():
     time.sleep(2)
     shot("after-keyboard-choice")
     wait("web started from the keyboard", lambda: web_state() != "stopped")
-    # Tab reaches the controls and shows where it is.
-    for key in ("tab", "tab", "tab"):
-        assert send("key", key=key)["ok"]
-    time.sleep(0.4)
-    shot("keyboard-focus")
+    # Tab reaches the buttons in a service row, and Enter presses them. From the
+    # top, web's own Stop is the 15th, after the first group's three buttons.
+    wait("web is up", lambda: web_state() != "stopped" and not state()["busy"])
+    click(at("row:web")[0], at("row:web")[1])
+    time.sleep(0.6)
+    for _ in range(15):
+        assert send("key", key="tab")["ok"]
+        time.sleep(0.1)
+    shot("keyboard-focus-row-stop")
+    assert send("key", key="enter")["ok"]
+    wait("web stopped from its row by keyboard", lambda: web_state() == "stopped")
+    # A restart also passes through stopped: it has to stay there.
+    time.sleep(3)
+    wait("idle", lambda: not state()["busy"])
+    assert web_state() == "stopped", "web came back: that was not its Stop button"
+    assert web_state("chatter") != "stopped", "another service was stopped too"
 
 
 def start_window():

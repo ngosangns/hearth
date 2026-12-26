@@ -68,6 +68,32 @@ enum Pending {
     Sample,
 }
 
+impl Pending {
+    /// Whether the action is for the workspace that was open when it was asked.
+    fn is_for_workspace(&self) -> bool {
+        matches!(
+            self,
+            Pending::Trust
+                | Pending::StopDaemon
+                | Pending::RestartDaemon
+                | Pending::Forget
+                | Pending::Reclaim(_)
+                | Pending::StopServices(_)
+                | Pending::RestartServices(_)
+        )
+    }
+}
+
+/// The row to show after the list was read again: the same workspace wherever
+/// it is now, or the first one when another window removed it.
+fn reselect(selected: Option<usize>, chosen: Option<&str>, rows: &[Workspace]) -> Option<usize> {
+    let index = match chosen {
+        Some(id) => rows.iter().position(|row| row.id == id).unwrap_or(0),
+        None => selected?,
+    };
+    (!rows.is_empty()).then_some(if index < rows.len() { index } else { 0 })
+}
+
 /// One confirmation. It carries the action that runs when the confirm button is chosen.
 struct DialogRequest {
     destructive: bool,
@@ -75,6 +101,8 @@ struct DialogRequest {
     message: String,
     confirm: String,
     pending: Pending,
+    /// The workspace that was open when this was asked.
+    root: Option<String>,
 }
 
 struct Report {
@@ -406,6 +434,7 @@ struct HearthWindow {
     board_dirty: HashSet<String>,
     catalog_stamps: CatalogStamps,
     pending: Option<Pending>,
+    pending_root: Option<String>,
     /// Confirmations waiting behind the one on screen.
     dialogs: VecDeque<DialogRequest>,
     /// The confirmation on screen.
@@ -511,6 +540,7 @@ impl HearthWindow {
             board_dirty: HashSet::new(),
             catalog_stamps: CatalogStamps::default(),
             pending: None,
+            pending_root: None,
             dialogs: VecDeque::new(),
             dialog: None,
             failures: Vec::new(),
@@ -657,6 +687,7 @@ impl HearthWindow {
     fn accept_dialog(&mut self, cx: &mut Context<Self>) {
         if let Some(request) = self.dialog.take() {
             self.pending = Some(request.pending);
+            self.pending_root = request.root;
             self.open_next_dialog(cx);
         }
         self.confirm(cx);
@@ -676,18 +707,12 @@ impl HearthWindow {
             self.warning(error, cx);
             self.workspaces.clone()
         });
-        if let Some(index) = chosen.and_then(|id| self.workspaces.iter().position(|w| w.id == id)) {
-            self.selected = Some(index);
-        }
-        if self
-            .selected
-            .is_some_and(|index| index >= self.workspaces.len())
-        {
-            self.selected = if self.workspaces.is_empty() {
-                None
-            } else {
-                Some(0)
-            };
+        self.selected = reselect(self.selected, chosen.as_deref(), &self.workspaces);
+        if chosen.is_some() && chosen.as_ref() != self.current().map(|row| &row.id) {
+            self.clear_board();
+            self.selected_service = None;
+            self.clear_log(cx);
+            self.board_pending = self.root().is_some();
         }
         self.sync_watches(cx);
         if self.pane == Pane::Shared {
@@ -988,6 +1013,7 @@ impl HearthWindow {
             message: message.trim().to_string(),
             confirm: confirm.into(),
             pending,
+            root: self.root(),
         });
         self.open_next_dialog(cx);
         cx.notify();
@@ -997,6 +1023,12 @@ impl HearthWindow {
         let Some(pending) = self.pending.take() else {
             return;
         };
+        // Another window can remove the open workspace while the question is on
+        // screen. The answer is for the folder it named, not for the next one.
+        if pending.is_for_workspace() && self.pending_root != self.root() {
+            self.warning("The folder list changed. Nothing was done.", cx);
+            return;
+        }
         match pending {
             #[cfg(feature = "devtools")]
             Pending::Sample => {}
@@ -2232,7 +2264,8 @@ fn format_daemon_note(note: &str) -> String {
     let lines: Vec<&str> = note
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty())
+        // The command's next step is for a terminal; here it is the Start button.
+        .filter(|line| !line.is_empty() && !line.starts_with("hint: "))
         .collect();
     match lines.as_slice() {
         [] => String::new(),
@@ -4122,7 +4155,12 @@ mod service_action_tests {
             "Daemon stopped"
         );
 
-        let stopped = daemon_tooltip(false, None, None, "hearth manager is unavailable\nexit 3");
+        let stopped = daemon_tooltip(
+            false,
+            None,
+            None,
+            "hearth manager is unavailable\nhint: run it\nexit 3",
+        );
         assert_eq!(
             stopped,
             "Daemon stopped\nhearth manager is unavailable (exit 3)"
@@ -4666,6 +4704,22 @@ mod shared_board_tests {
         shared_summary, split_instances, stop_confirm, stop_tip,
     };
     use crate::store::Workspace;
+
+    #[test]
+    fn the_open_workspace_survives_changes_by_another_window() {
+        let row = |id: &str| Workspace {
+            id: id.into(),
+            path: format!("/work/{id}"),
+            trusted: true,
+            added_at: String::new(),
+        };
+        let rows = [row("b"), row("c")];
+        // `a` was removed above `b`: the same index is now another folder.
+        assert_eq!(super::reselect(Some(1), Some("b"), &rows), Some(0));
+        assert_eq!(super::reselect(Some(1), Some("a"), &rows), Some(0));
+        assert_eq!(super::reselect(Some(1), Some("a"), &[]), None);
+        assert_eq!(super::reselect(None, None, &rows), None);
+    }
 
     #[test]
     fn counts_of_one_are_singular() {
