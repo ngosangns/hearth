@@ -693,7 +693,13 @@ func (s *ProcessSupervisor) noteServiceHolder(serviceID string) bool {
 	return true
 }
 
-func (s *ProcessSupervisor) stopLocked(serviceID string, operationID *string) error {
+func (s *ProcessSupervisor) stopLocked(serviceID string, operationID *string) (err error) {
+	// Asking to stop retired the probe of a task; a stop that fails re-arms it.
+	defer func() {
+		if err != nil {
+			s.armTaskProbe(serviceID)
+		}
+	}()
 	st := s.state(serviceID)
 	if st == nil || st.ActualState == state.ActualStopped {
 		return nil
@@ -716,6 +722,10 @@ func (s *ProcessSupervisor) stopLocked(serviceID string, operationID *string) er
 				Desired: &stopped, OperationID: operationPatch(operationID),
 				ExitedAt: setv(s.now()), Error: clear[string](), ExitCode: clear[int32](),
 			})
+			return nil
+		}
+		if st.ActualState == state.ActualFailed && !s.hasStopCommand(serviceID) {
+			s.stopFailedRow(serviceID, st, operationID)
 			return nil
 		}
 		return s.stopUnowned(serviceID, st, operationID, false)
@@ -744,10 +754,20 @@ func (s *ProcessSupervisor) stopLocked(serviceID string, operationID *string) er
 			if leader != nil {
 				s.reapSecondaryGroups(tree, *leader)
 			}
+			if st.ActualState == state.ActualFailed {
+				s.stopFailedRow(serviceID, st, operationID)
+				return nil
+			}
 			stopped := state.DesiredStopped
 			s.transition(serviceID, st.Generation, state.ActualStopped, state.ReadinessUnknown, Changes{
 				Desired: &stopped, ExitedAt: setv(s.now()), Error: clear[string](), ExitCode: clear[int32](),
 			})
+			return nil
+		}
+		// A failed row whose pid or container name now belongs to something
+		// else has nothing of ours left to stop.
+		if st.ActualState == state.ActualFailed {
+			s.stopFailedRow(serviceID, st, operationID)
 			return nil
 		}
 		s.orphan(st, operationID)
@@ -826,11 +846,7 @@ func (s *ProcessSupervisor) stopUnowned(serviceID string, st *state.ServiceLifec
 	}
 	if command.DockerStopCommand == nil {
 		reason := "it is owned externally"
-		definition := definitionFor(s.host.Catalog(), serviceID)
-		external := definition != nil && definition.Ownership != nil && *definition.Ownership == catalog.OwnershipExternal
-		if st.ActualState == state.ActualFailed && !external && st.Error != nil {
-			reason = "it failed and has no process to stop (" + *st.Error + ")"
-		} else if st.ActualState == state.ActualExternallyOwned {
+		if st.ActualState == state.ActualExternallyOwned {
 			if st.Error != nil {
 				reason = *st.Error
 			} else {
@@ -853,6 +869,30 @@ func (s *ProcessSupervisor) stopUnowned(serviceID string, st *state.ServiceLifec
 		ExitedAt: setv(s.now()), Error: clear[string](), ExitCode: clear[int32](),
 	})
 	return nil
+}
+
+func (s *ProcessSupervisor) hasStopCommand(serviceID string) bool {
+	profile, err := profileFor(s.host.Catalog(), serviceID)
+	return err == nil && profile.Command.DockerStopCommand != nil
+}
+
+// stopFailedRow records that a failed service with no process of ours is no
+// longer wanted, so nothing brings it back. Whatever else holds its port is
+// named on the row and left running.
+func (s *ProcessSupervisor) stopFailedRow(serviceID string, st *state.ServiceLifecycleState, operationID *string) {
+	note := clear[string]()
+	if profile, err := profileFor(s.host.Catalog(), serviceID); err == nil && s.options.Probes != nil {
+		if port, ok := readinessTCPPort(&profile.Readiness); ok {
+			if inUse := s.options.Probes.PortInUse(port); inUse != nil && *inUse {
+				note = setv("Port " + itoa(int64(port)) + " is held by " + s.describePortHolders(port) + ", which hearth does not own and did not stop")
+			}
+		}
+	}
+	stopped := state.DesiredStopped
+	s.transition(serviceID, st.Generation, state.ActualStopped, state.ReadinessUnknown, Changes{
+		Desired: &stopped, OperationID: operationPatch(operationID), Identity: clear[state.ProcessIdentity](),
+		ExitedAt: setv(s.now()), Error: note, ExitCode: clear[int32](),
+	})
 }
 
 func (s *ProcessSupervisor) spawnAndWait(serviceID string, profile *VerifiedProfile, generation, token uint64, operationID *string) error {
@@ -914,6 +954,9 @@ func (s *ProcessSupervisor) spawnAndWait(serviceID string, profile *VerifiedProf
 				}
 				return terr
 			}
+		}
+		if err == nil {
+			s.armTaskProbe(serviceID)
 		}
 		return err
 	}

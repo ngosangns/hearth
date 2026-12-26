@@ -54,9 +54,16 @@ Rules learned from bugs. Read the section for the area before changing it.
   same process, typically a shell that `exec`ed into its server); it gets the owned escalation
   (`terminatePosixTree`, TERM → grace → KILL), and restart's stop phase and the shutdown pass take
   the same path. A different start time (reused pid), a Docker identity, or one recorded for another
-  service/generation is not ours: those refuse "no longer owned by this manager". Exception: a
-  finished `readiness: exit` row — stop succeeds immediately, leaving `succeeded`/`failed`; never
-  route it through `stopUnowned`.
+  service/generation is not ours: those refuse "no longer owned by this manager". Two exceptions:
+  a finished `readiness: exit` row — stop succeeds immediately, leaving `succeeded`/`failed`; never
+  route it through `stopUnowned`. And a `failed` row with nothing of ours running (and no `stop:`
+  command to run) — stop records `stopped` with desired `stopped`, signals nothing, and names a
+  foreign holder of its port on the row.
+- A settled task (`tailnet`, or external `command` readiness) has no process identity to watch, so
+  `armTaskProbe` probes it until the token changes. Arm it wherever such a row can be left
+  `ready`/`running-unready`: after the run command, in `Reconcile`, and after a refused stop.
+- A Docker identity that is gone is never `orphaned`: `orphan` leaves it to the running watcher
+  (which applies `restart:`) or records it `failed`/`stopped` itself.
 - Restart is not that stop. Restart of a row with no identity and no catalog `stop` command skips
   stop's refusal and starts. When the TCP listener is this service — the `exec` target in its
   directory, or the install directory still in the command line — restart records that identity and

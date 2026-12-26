@@ -308,6 +308,35 @@ func TestPortHeldByAnotherProcess(t *testing.T) {
 	s.waitState("web", "ready")
 }
 
+func TestStopOnAFailedService(t *testing.T) {
+	p := freePort(t)
+	s := newSandbox(t, fmt.Sprintf("version: 1\nservices:\n  web: { run: { shell: 'exit 3' }, readiness: { kind: tcp }, ports: [{ port: %d, label: tcp }], restart: { on: on-failure, delayMs: 1500 } }\n", p))
+	s.run("start", "web", "--wait")
+	s.waitState("web", "failed")
+
+	// Stopping it takes back the wish to run it: the pending restart and a new
+	// daemon both leave it stopped.
+	s.ok("stop web --wait")
+	s.waitState("web", "stopped")
+	s.ok("manager restart")
+	time.Sleep(2500 * time.Millisecond)
+	if row := s.rows()["web"]; row["actualState"] != "stopped" {
+		t.Fatalf("it came back: %v", row)
+	}
+
+	// Another program on the port is named and left alone.
+	s.run("start", "web", "--wait")
+	s.waitState("web", "failed")
+	s.write("server.py", server)
+	holder := bystander(t, "python3", s.root+"/server.py", fmt.Sprint(p)).Process.Pid
+	eventually(t, func() bool { return listening(p) }, func() string { return "holder never listened" })
+	s.ok("stop web --wait", fmt.Sprintf("web: Port %d is held by", p), "did not stop")
+	s.waitState("web", "stopped")
+	if !alive(holder) {
+		t.Fatal("stop killed a process hearth does not own")
+	}
+}
+
 func zombie(pid int) bool {
 	out, _ := output("ps", "-o", "stat=", "-p", fmt.Sprint(pid))
 	return strings.HasPrefix(strings.TrimSpace(out), "Z")

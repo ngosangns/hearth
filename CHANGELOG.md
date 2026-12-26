@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- **Fixed:** `stop` on a service that failed to start, and so has no process, said it was owned externally. It now says it failed and why.
+- **Changed:** `stop` on a failed service with no process of its own now succeeds: the service is `stopped` and no longer wanted, so nothing restarts it. A program hearth does not own on its port is named and left running.
+- **Fixed:** a `tailnet` or external `command` task stayed `ready` after what it checks stopped working. It is now probed for as long as it is up (every 1.5s, a ready `command` task every 10s), and two failures in a row make it `running-unready` until it passes again.
+- **Fixed:** a removed Docker container could show as `orphaned`. It is now `stopped` or `failed`.
 - **Fixed:** the window stopped when a service printed an escape byte followed by a non-English letter or symbol.
 - **Fixed:** the window showed no or wrong groups, disabled and shared services for a `hearth.yaml` written with other indentation, one-line entries or trailing comments, and read the wrong runtime directory with a trailing comment or a `hearth.yml`.
 - **Fixed:** a non-English letter or symbol that a read cut in two could be written to a service log as broken characters.
