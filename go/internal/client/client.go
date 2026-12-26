@@ -352,7 +352,7 @@ func discoverWith(ctx context.Context, io fileio.FileIO, doer HTTPDoer, root str
 func EncodePathSegment(segment string) string {
 	var b strings.Builder
 	b.Grow(len(segment))
-	for i := range segment {
+	for i := 0; i < len(segment); i++ { // every byte: range would skip the tail of a rune
 		c := segment[i]
 		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
 			c == '-' || c == '.' || c == '_' || c == '~' {

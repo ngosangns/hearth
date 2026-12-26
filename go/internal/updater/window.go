@@ -140,15 +140,10 @@ func replaceWindow(ctx context.Context, transport ReleaseTransport, bundle strin
 	if windowRunning(bundle) {
 		return running
 	}
-	old := filepath.Join(stage, "old.app")
-	if err := os.Rename(bundle, old); err != nil {
-		return fmt.Errorf("cannot move %s aside: %v", bundle, err)
-	}
-	if err := os.Rename(fresh, bundle); err != nil {
-		if restore := os.Rename(old, bundle); restore != nil {
-			return fmt.Errorf("cannot install %s: %v (the old app is in %s)", bundle, err, old)
-		}
-		return fmt.Errorf("cannot install %s: %v", bundle, err)
+	// One step, so an update that is killed leaves the old app or the new one.
+	// The old one is then in the stage folder and goes with it.
+	if err := swapPaths(fresh, bundle); err != nil {
+		return fmt.Errorf("cannot install %s: %v; the old app is unchanged", bundle, err)
 	}
 	return nil
 }

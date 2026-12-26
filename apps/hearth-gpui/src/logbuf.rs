@@ -190,9 +190,10 @@ fn service_id_ok(service: &str) -> bool {
         && service.len() < 200
         && service != "."
         && service != ".."
-        && service
+        // Any name the daemon writes a log for, as long as it stays in the folder.
+        && !service
             .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '@'))
+            .any(|ch| ch.is_control() || matches!(ch, '/' | '\\'))
 }
 
 /// The runtime directory a project daemon writes to: `runtimeDirectory:` from
@@ -558,6 +559,20 @@ mod tests {
         match fetch {
             LogFetch::Page(page) => page,
             other => panic!("expected a page, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_service_named_in_vietnamese_has_a_log_and_no_name_leaves_the_folder() {
+        let runtime = Path::new("/work/.hearth/runtime-v1");
+        for name in ["máy-chủ", "thông báo", "api@2"] {
+            assert_eq!(
+                service_log_path(runtime, name),
+                Some(runtime.join("logs").join(format!("{name}.log")))
+            );
+        }
+        for name in ["", ".", "..", "../x", "a/b", "a\\b", "a\0b"] {
+            assert_eq!(service_log_path(runtime, name), None, "{name:?}");
         }
     }
 

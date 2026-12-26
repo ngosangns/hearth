@@ -9,6 +9,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"net"
+	"slices"
+	"syscall"
 )
 
 // DeriveBasePort is the deterministic base slot — same input, same port, no
@@ -50,7 +52,7 @@ func AllocatePorts(instanceID string, count uint16, taken map[uint16]bool) []uin
 		if conflict {
 			continue
 		}
-		if BindAll(ports) {
+		if BindAll(ports) && !slices.ContainsFunc(ports, usedOnAnotherAddress) {
 			return ports
 		}
 	}
@@ -77,4 +79,18 @@ func BindAll(ports []uint16) bool {
 		l.Close()
 	}
 	return true
+}
+
+// usedOnAnotherAddress reports a port that is free on 127.0.0.1 while another
+// socket holds it on a different address, such as an outgoing connection: the
+// shared range lies in Linux's range for those. A service that listens on every
+// address could not start there. The socket is bound and never listens.
+func usedOnAnotherAddress(port uint16) bool {
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		return false
+	}
+	defer syscall.Close(fd)
+	_ = syscall.SetsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
+	return syscall.Bind(fd, &syscall.SockaddrInet4{Port: int(port)}) == syscall.EADDRINUSE
 }

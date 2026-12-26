@@ -40,10 +40,10 @@ use gpui_kit::component::{
 
 use crate::{
     Attachment, DaemonDotTone, DialogRequest, HearthWindow, Pane, Pending, Tone, action_blocked,
-    attach_date, busy_status, daemon_dot_tone, daemon_tooltip, display_instance_state,
+    attach_date, busy_status, counted, daemon_dot_tone, daemon_tooltip, display_instance_state,
     env_is_secret, env_shown, failed_label, find_workspace, install_pending, instance_marked,
     parent_hint, pending_state_for, row_marked, row_state, same_board, service_shows_stop,
-    shared_daemon_pending, state_label, state_tone,
+    shared_daemon_pending, shared_summary, state_label, state_tone,
 };
 
 /// Window width that holds the sidebar, the board and the log side by side.
@@ -433,11 +433,7 @@ impl HearthWindow {
         } else if self.pane == Pane::Workspaces {
             self.scope_summary()
         } else {
-            format!(
-                "{} recipes · {} instances",
-                self.recipes.len(),
-                self.instances.len()
-            )
+            shared_summary(self.recipes.len(), self.instances.len())
         };
         let working = self.busy || self.board_pending || !self.inflight.is_empty();
         let failed = (self.pane == Pane::Workspaces)
@@ -976,7 +972,7 @@ impl HearthWindow {
                     .ghost()
                     .xsmall()
                     .icon(chevron)
-                    .accessibility_label(format!("{title}, {count} services"))
+                    .accessibility_label(format!("{title}, {}", counted(count, "service")))
                     .aria_expanded(!folded)
                     .on_click(cx.listener(toggle())),
             )

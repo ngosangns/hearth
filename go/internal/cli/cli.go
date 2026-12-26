@@ -299,7 +299,13 @@ func Ensure(ctx context.Context, root string, options *Options) (*client.Client,
 
 // RequireClient returns a live, authorized daemon for root — never spawns one.
 func RequireClient(ctx context.Context, root string, options *Options) (*client.Client, error) {
-	return client.RequireClientFor(ctx, root, &options.Catalog)
+	c, err := client.RequireClientFor(ctx, root, &options.Catalog)
+	var failure *client.Error
+	if errors.As(err, &failure) && failure.Kind == client.KindUnavailable {
+		return nil, failErrHint(ExitUnavailable, failure.Message,
+			"no daemon runs for this project; `hearth start` starts it with every service, `hearth manager ensure` starts it alone")
+	}
+	return c, err
 }
 
 // requestWithProtocol sends one request carrying the daemon's own protocol
@@ -742,7 +748,7 @@ func doctorCommand(options *Options, rest []string, io *Io) (int, error) {
 	if len(flags.Positionals) > 0 {
 		return 0, usageErr("doctor takes no positional arguments")
 	}
-	checks := doctor.DefaultDoctorChecks()
+	checks := doctor.DefaultDoctorChecks(&options.Catalog)
 	report := doctor.RunDoctor(&options.Catalog, &checks, doctor.DefaultDoctorAdapter{})
 	if flags.JSON {
 		out(io, printValue(reportToJSON(&report), true))
@@ -751,6 +757,8 @@ func doctorCommand(options *Options, rest []string, io *Io) (int, error) {
 			status := "missing"
 			if check.OK {
 				status = "ok"
+			} else if !check.Required {
+				status = "unused"
 			}
 			out(io, fmt.Sprintf("%s %s %s", status, check.Name, check.Detail))
 		}
@@ -773,6 +781,7 @@ func reportToJSON(report *doctor.DoctorReport) any {
 		entry := omap.New()
 		entry.Set("name", check.Name)
 		entry.Set("ok", check.OK)
+		entry.Set("required", check.Required)
 		entry.Set("detail", check.Detail)
 		checks = append(checks, entry)
 	}
@@ -1040,7 +1049,11 @@ func managerCommand(ctx context.Context, root string, options *Options, rest []s
 		if err != nil {
 			return 0, err
 		}
-		out(io, printValue(operation, flags.JSON))
+		if flags.JSON {
+			out(io, printValue(operation, true))
+		} else {
+			out(io, "stopped the hearth manager and its services")
+		}
 		return 0, nil
 	}
 }

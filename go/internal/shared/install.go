@@ -68,6 +68,8 @@ type TarballInstaller struct {
 	DownloadsDir string
 	CatalogURL   string
 	ProjectDir   string
+	// Root is the folder installs live under. Nothing outside it is moved.
+	Root string
 }
 
 // ProjectInstaller resolves relative scripts under projectRoot. HEARTH_CATALOG_ORIGIN
@@ -94,7 +96,9 @@ func InstallServiceArtifact(projectRoot, runtimeDirectory string, service *catal
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return Errorf("cannot create data dir %s: %v", dataDir, err)
 	}
-	_, err := ProjectInstaller(projectRoot, paths.DownloadsDir(runtimeDirectory)).Install(service.ID, installDir, artifactFromService(artifact), onProgress)
+	installer := ProjectInstaller(projectRoot, paths.DownloadsDir(runtimeDirectory))
+	installer.Root = runtimeDirectory
+	_, err := installer.Install(service.ID, installDir, artifactFromService(artifact), onProgress)
 	return err
 }
 
@@ -133,7 +137,7 @@ func (t *TarballInstaller) Install(name, installDir string, artifact ArtifactSpe
 	if err := extractArchive(archivePath, staging); err != nil {
 		return "", err
 	}
-	installed, err := finishInstall(staging, archivePath, installDir)
+	installed, err := finishInstall(staging, archivePath, installDir, t.Root)
 	if err != nil {
 		return "", err
 	}
@@ -355,12 +359,15 @@ func payloadDir(staging string) (string, error) {
 
 // finishInstall renames the payload into place and writes the marker last.
 // A leftover target from a failed attempt is quarantined aside, never deleted.
-func finishInstall(staging, archivePath, installDir string) (string, error) {
+func finishInstall(staging, archivePath, installDir, root string) (string, error) {
 	payload, err := payloadDir(staging)
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(installDir); err == nil {
+	if _, err := os.Lstat(installDir); err == nil {
+		if !paths.Contains(root, installDir) {
+			return "", Errorf("%s is reached through a link that leaves %s; move it away yourself, then retry", installDir, root)
+		}
 		quarantined := withExtension(installDir, "quarantine-"+randomHex())
 		if err := os.Rename(installDir, quarantined); err != nil {
 			return "", Errorf("cannot quarantine previous install: %v", err)

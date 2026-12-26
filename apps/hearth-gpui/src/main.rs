@@ -68,6 +68,32 @@ enum Pending {
     Sample,
 }
 
+impl Pending {
+    /// Whether the action is for the workspace that was open when it was asked.
+    fn is_for_workspace(&self) -> bool {
+        matches!(
+            self,
+            Pending::Trust
+                | Pending::StopDaemon
+                | Pending::RestartDaemon
+                | Pending::Forget
+                | Pending::Reclaim(_)
+                | Pending::StopServices(_)
+                | Pending::RestartServices(_)
+        )
+    }
+}
+
+/// The row to show after the list was read again: the same workspace wherever
+/// it is now, or the first one when another window removed it.
+fn reselect(selected: Option<usize>, chosen: Option<&str>, rows: &[Workspace]) -> Option<usize> {
+    let index = match chosen {
+        Some(id) => rows.iter().position(|row| row.id == id).unwrap_or(0),
+        None => selected?,
+    };
+    (!rows.is_empty()).then_some(if index < rows.len() { index } else { 0 })
+}
+
 /// One confirmation. It carries the action that runs when the confirm button is chosen.
 struct DialogRequest {
     destructive: bool,
@@ -75,6 +101,8 @@ struct DialogRequest {
     message: String,
     confirm: String,
     pending: Pending,
+    /// The workspace that was open when this was asked.
+    root: Option<String>,
 }
 
 struct Report {
@@ -406,6 +434,7 @@ struct HearthWindow {
     board_dirty: HashSet<String>,
     catalog_stamps: CatalogStamps,
     pending: Option<Pending>,
+    pending_root: Option<String>,
     /// Confirmations waiting behind the one on screen.
     dialogs: VecDeque<DialogRequest>,
     /// The confirmation on screen.
@@ -465,7 +494,10 @@ impl HearthWindow {
             ),
         ];
         let file = store::default_path();
-        let workspaces = store::load(&file).unwrap_or_default();
+        let (workspaces, load_error) = match store::load(&file) {
+            Ok(rows) => (rows, None),
+            Err(error) => (Vec::new(), Some(error)),
+        };
         let selected = if workspaces.is_empty() { None } else { Some(0) };
         let mut view = Self {
             file,
@@ -508,6 +540,7 @@ impl HearthWindow {
             board_dirty: HashSet::new(),
             catalog_stamps: CatalogStamps::default(),
             pending: None,
+            pending_root: None,
             dialogs: VecDeque::new(),
             dialog: None,
             failures: Vec::new(),
@@ -540,6 +573,10 @@ impl HearthWindow {
             shared_cache: SharedCache::default(),
             shared_cache_dirty: true,
         };
+        if let Some(error) = load_error {
+            // An empty list with no word would look like everything was forgotten.
+            view.warning(error, cx);
+        }
         // Reload after this constructor returns. A board that finishes while
         // the window is still being inserted cannot apply, and `busy` stays set.
         if view.selected.is_some() {
@@ -650,6 +687,7 @@ impl HearthWindow {
     fn accept_dialog(&mut self, cx: &mut Context<Self>) {
         if let Some(request) = self.dialog.take() {
             self.pending = Some(request.pending);
+            self.pending_root = request.root;
             self.open_next_dialog(cx);
         }
         self.confirm(cx);
@@ -664,19 +702,17 @@ impl HearthWindow {
     /// until this read, or a newer one, paints. A read started for another reason
     /// passes `None` and leaves commands that are still running marked.
     fn reload_after(&mut self, finished: Option<u64>, cx: &mut Context<Self>) {
+        let chosen = self.current().map(|row| row.id.clone());
         self.workspaces = store::load(&self.file).unwrap_or_else(|error| {
             self.warning(error, cx);
             self.workspaces.clone()
         });
-        if self
-            .selected
-            .is_some_and(|index| index >= self.workspaces.len())
-        {
-            self.selected = if self.workspaces.is_empty() {
-                None
-            } else {
-                Some(0)
-            };
+        self.selected = reselect(self.selected, chosen.as_deref(), &self.workspaces);
+        if chosen.is_some() && chosen.as_ref() != self.current().map(|row| &row.id) {
+            self.clear_board();
+            self.selected_service = None;
+            self.clear_log(cx);
+            self.board_pending = self.root().is_some();
         }
         self.sync_watches(cx);
         if self.pane == Pane::Shared {
@@ -809,11 +845,7 @@ impl HearthWindow {
                 });
                 clear_applied(&mut this.inflight, generation, true);
                 this.busy = false;
-                this.note = format!(
-                    "{} recipes · {} instances",
-                    this.recipes.len(),
-                    this.instances.len()
-                );
+                this.note = shared_summary(this.recipes.len(), this.instances.len());
                 if this.log_shared {
                     let still_there = this
                         .shared_pick
@@ -981,6 +1013,7 @@ impl HearthWindow {
             message: message.trim().to_string(),
             confirm: confirm.into(),
             pending,
+            root: self.root(),
         });
         self.open_next_dialog(cx);
         cx.notify();
@@ -990,6 +1023,12 @@ impl HearthWindow {
         let Some(pending) = self.pending.take() else {
             return;
         };
+        // Another window can remove the open workspace while the question is on
+        // screen. The answer is for the folder it named, not for the next one.
+        if pending.is_for_workspace() && self.pending_root != self.root() {
+            self.warning("The folder list changed. Nothing was done.", cx);
+            return;
+        }
         match pending {
             #[cfg(feature = "devtools")]
             Pending::Sample => {}
@@ -1166,6 +1205,9 @@ impl HearthWindow {
             self.warning(error, cx);
             return;
         }
+        // Another window may have changed the list; `ensure` must reach the
+        // folder that was just trusted and no other.
+        self.selected = self.workspaces.iter().position(|item| item.id == row.id);
         self.run_daemon("ensure", cx);
     }
 
@@ -2222,7 +2264,8 @@ fn format_daemon_note(note: &str) -> String {
     let lines: Vec<&str> = note
         .lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty())
+        // The command's next step is for a terminal; here it is the Start button.
+        .filter(|line| !line.is_empty() && !line.starts_with("hint: "))
         .collect();
     match lines.as_slice() {
         [] => String::new(),
@@ -3046,11 +3089,21 @@ fn attach_date(value: &str) -> &str {
         .unwrap_or(value)
 }
 
+fn counted(count: usize, noun: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{plural}")
+}
+
 fn workspace_count(count: usize) -> String {
-    match count {
-        1 => "1 workspace".into(),
-        n => format!("{n} workspaces"),
-    }
+    counted(count, "workspace")
+}
+
+fn shared_summary(recipes: usize, instances: usize) -> String {
+    format!(
+        "{} · {}",
+        counted(recipes, "recipe"),
+        counted(instances, "instance")
+    )
 }
 
 fn show_install(install: &str) -> bool {
@@ -4102,7 +4155,12 @@ mod service_action_tests {
             "Daemon stopped"
         );
 
-        let stopped = daemon_tooltip(false, None, None, "hearth manager is unavailable\nexit 3");
+        let stopped = daemon_tooltip(
+            false,
+            None,
+            None,
+            "hearth manager is unavailable\nhint: run it\nexit 3",
+        );
         assert_eq!(
             stopped,
             "Daemon stopped\nhearth manager is unavailable (exit 3)"
@@ -4643,9 +4701,31 @@ mod shared_board_tests {
         apply_catalog_labels, attach_date, catalog_port_labels, display_instance_state,
         env_is_secret, env_shown, find_workspace, group_recipes, hearth_yaml_entry, inflight,
         install_pending, merge_live_instances, parse_instances, parse_recipes, port_line,
-        split_instances, stop_confirm, stop_tip,
+        shared_summary, split_instances, stop_confirm, stop_tip,
     };
     use crate::store::Workspace;
+
+    #[test]
+    fn the_open_workspace_survives_changes_by_another_window() {
+        let row = |id: &str| Workspace {
+            id: id.into(),
+            path: format!("/work/{id}"),
+            trusted: true,
+            added_at: String::new(),
+        };
+        let rows = [row("b"), row("c")];
+        // `a` was removed above `b`: the same index is now another folder.
+        assert_eq!(super::reselect(Some(1), Some("b"), &rows), Some(0));
+        assert_eq!(super::reselect(Some(1), Some("a"), &rows), Some(0));
+        assert_eq!(super::reselect(Some(1), Some("a"), &[]), None);
+        assert_eq!(super::reselect(None, None, &rows), None);
+    }
+
+    #[test]
+    fn counts_of_one_are_singular() {
+        assert_eq!(shared_summary(1, 1), "1 recipe · 1 instance");
+        assert_eq!(shared_summary(0, 6), "0 recipes · 6 instances");
+    }
 
     const INSTALLED: &str = r#"{
       "instances": [

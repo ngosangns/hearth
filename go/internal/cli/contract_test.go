@@ -169,7 +169,7 @@ func TestSharedConnectionTypedErrors(t *testing.T) {
 	})
 	t.Cleanup(restoreDown)
 	code, outLines, errLines = runSharedCLI(t, root, "status")
-	if code != ExitUnavailable || len(outLines) != 0 || len(errLines) != 1 || errLines[0] != "smp is not running" {
+	if code != ExitUnavailable || len(outLines) != 0 || len(errLines) != 2 || errLines[0] != "smp is not running" || errLines[1] != "hint: run: hearth shared ensure" {
 		t.Fatalf("status down: %d out=%v err=%v", code, outLines, errLines)
 	}
 }
@@ -1116,12 +1116,14 @@ func TestManagerEnsureMasksTokenUnlessReveal(t *testing.T) {
 	}
 
 	code, outLines, errLines = runManager(t, root, cat, "ensure")
-	if code != 0 || len(errLines) != 0 || len(outLines) != 1 || !strings.Contains(outLines[0], "\n") {
+	if code != 0 || len(errLines) != 0 || len(outLines) != 1 {
 		t.Fatalf("text: %d outLines=%d err=%v", code, len(outLines), errLines)
 	}
-	assertEnsureDocument(t, outLines[0], mgr, root, false)
-	if !strings.Contains(outLines[0], `"token": "`+redact.Mask+`"`) {
-		t.Fatal("text output did not mask token")
+	assertEnsureText(t, outLines[0], mgr, root)
+
+	code, outLines, errLines = runManager(t, root, cat, "ensure", "--reveal")
+	if code != 0 || len(errLines) != 0 || len(outLines) != 2 || outLines[1] != "token "+mgr.BearerToken() {
+		t.Fatalf("text --reveal: %d outLines=%d err=%v", code, len(outLines), errLines)
 	}
 
 	code, outLines, errLines = runManager(t, root, cat, "ensure", "--json", "--reveal")
@@ -1129,6 +1131,14 @@ func TestManagerEnsureMasksTokenUnlessReveal(t *testing.T) {
 		t.Fatalf("reveal: %d err=%v", code, errLines)
 	}
 	assertEnsureDocument(t, outLines[0], mgr, root, true)
+}
+
+// Without --json a person reads the line: where the daemon is, and no token.
+func assertEnsureText(t *testing.T, text string, mgr *manager.HearthManager, root string) {
+	t.Helper()
+	if want := "hearth manager is running at " + mgr.BaseURL() + " for " + root; text != want {
+		t.Fatalf("got %q, want %q", strings.ReplaceAll(text, mgr.BearerToken(), "<token>"), want)
+	}
 }
 
 func TestManagerRestartMasksTokenUnlessReveal(t *testing.T) {
@@ -1186,10 +1196,7 @@ func TestManagerRestartMasksTokenUnlessReveal(t *testing.T) {
 	}
 
 	body, mgr, root = run(t)
-	if !strings.Contains(body, "\n") {
-		t.Fatal("restart text was compact JSON")
-	}
-	assertEnsureDocument(t, body, mgr, root, false)
+	assertEnsureText(t, body, mgr, root)
 
 	body, mgr, root = run(t, "--json", "--reveal")
 	assertEnsureDocument(t, body, mgr, root, true)
@@ -1221,10 +1228,10 @@ func TestSharedEnsureMasksTokenUnlessReveal(t *testing.T) {
 	}
 
 	code, outLines, errLines = run(t, "ensure")
-	if code != 0 || len(errLines) != 0 || len(outLines) != 1 || !strings.Contains(outLines[0], "\n") {
+	if code != 0 || len(errLines) != 0 || len(outLines) != 1 {
 		t.Fatalf("text: %d outLines=%d err=%v", code, len(outLines), errLines)
 	}
-	assertEnsureDocument(t, outLines[0], mgr, root, false)
+	assertEnsureText(t, outLines[0], mgr, root)
 
 	code, outLines, errLines = run(t, "ensure", "--json", "--reveal")
 	if code != 0 || len(errLines) != 0 || len(outLines) != 1 {

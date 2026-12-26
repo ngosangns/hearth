@@ -17,6 +17,11 @@ tasks:
       - go vet ./...
       - test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
 
+  release:
+    desc: "Release a version, command and window app (task release -- X.Y.Z)"
+    cmds:
+      - scripts/release.sh {{.CLI_ARGS}}
+
   formal:
     desc: TLA+ models, model-based/property/regression tests with -race, and fuzzing (needs Java 11+)
     cmds:

@@ -1,7 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.31.0
 
+- **Changed:** the window has a new colour palette, built on Radix Colors, in light and dark.
+- **Changed:** without `--json`, `manager ensure`, `manager restart` and `shared ensure` print one readable line (with `--reveal`, the token on a second), and `manager stop` says it stopped. Output with `--json` is unchanged; a script that parsed the text form must pass `--json`.
+- **Changed:** `doctor` no longer fails when `docker` or `tailscale` is missing and the project mentions neither; it lists the tool as `unused`. Its JSON has a new `required` field per check.
+- **Changed:** when no daemon runs, `status` and the other commands that need one say how to start it, and a refused command prints its hint (such as `pass --yes`) in text too.
+- **Fixed:** a server you started in a pipeline (`server | reader`) and hearth adopted: when it ended or was stopped, hearth also ended the rest of your pipeline.
+- **Fixed:** `shared remove` could delete a folder outside `~/.hearth/shared` when `registry.json` named one or a link in `installs/` or `instances/` led there, and an install could move such a folder aside. Both are refused now, before anything stops.
+- **Fixed:** `hearth update` stopped halfway could leave no window app; the old and new app are now exchanged in one step, and a reinstall of the command no longer has such a gap either. `install.sh` stopped with Ctrl-C puts the old app back.
+- **Fixed:** on Linux, a new shared service could be given a port that an outgoing connection was using, and then failed to start.
+- **Fixed:** two windows changing the folder list at the same moment could lose one change, a list linked to a disk that is not mounted was replaced by a new one, and saving made a private list readable by others.
+- **Fixed:** if another window removed the open folder while a question was on screen, the answer applied to the next folder in the list. Now nothing is done.
+- **Fixed:** with a `workspaces.json` the window could not read, it started with an empty list and no message, and adding a folder overwrote the file. It now says so and leaves the file alone; a second window no longer overwrites the first one's changes.
+- **Fixed:** the window showed no log for a service whose name has non-English letters.
+- **Fixed:** the window said `1 instances` and `1 recipes`.
+- **Fixed:** `doctor` printed `sh` after every tool (`ok docker sh`); it now prints where the tool is, or `not found on PATH`.
+- **Fixed:** `logs` of a service whose name has non-English letters (for example `máy-chủ`) failed with "log follow lost manager connection".
 - **Fixed:** a service that crashed right after starting a child process could leave that child running (and holding its port) while `stop` reported success.
 - **Fixed:** attaching two different shared services at the same moment could drop and stop one of them, and reading the shared list during an attach could end the shared daemon.
 - **Fixed:** a shared-catalog name or version of `..` (or with a slash), or an `artifact.version` like it, was used as a folder name: installing moved the folder above aside, and `shared remove` deleted it. Such names are now refused.

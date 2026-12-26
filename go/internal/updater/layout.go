@@ -108,12 +108,10 @@ func ensureLinkUnchanged(link string, expected *fileIdentity) error {
 	return nil
 }
 
-// undoRotation puts a rotated install back. previous is the file rotateIntoPlace moved aside;
-// the new bytes return to partial so the partial guard can delete them.
-func undoRotation(partial, dest string, previous *string, sameVersion bool) {
+// undoRotation puts a rotated install back. previous is the file rotateIntoPlace kept.
+func undoRotation(dest string, previous *string, sameVersion bool) {
 	if previous != nil {
-		_ = os.Rename(dest, partial)
-		_ = os.Rename(*previous, dest)
+		_ = os.Rename(*previous, dest) // over the new bytes
 	} else if !sameVersion {
 		_ = os.Remove(dest)
 	}
@@ -125,8 +123,8 @@ func (p *partialFile) remove() {
 	_ = os.Remove(p.path)
 }
 
-// rotateIntoPlace moves source onto dest by renaming. An existing dest is renamed aside first so
-// a process that mapped it keeps that inode.
+// rotateIntoPlace renames source onto dest, so dest is never missing. The file that was there
+// keeps its inode, for a process that mapped it, under the name dest.previous.
 func rotateIntoPlace(source, dest string) (*string, error) {
 	parent := filepath.Dir(dest)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
@@ -140,14 +138,14 @@ func rotateIntoPlace(source, dest string) (*string, error) {
 				return nil, fmt.Errorf("cannot replace %s: %v", backup, err)
 			}
 		}
-		if err := os.Rename(dest, backup); err != nil {
-			return nil, fmt.Errorf("cannot move %s aside: %v", dest, err)
+		if err := os.Link(dest, backup); err != nil {
+			return nil, fmt.Errorf("cannot keep a copy of %s: %v", dest, err)
 		}
 		previous = &backup
 	}
 	if err := os.Rename(source, dest); err != nil {
 		if previous != nil {
-			_ = os.Rename(*previous, dest)
+			_ = os.Remove(*previous)
 		}
 		return nil, fmt.Errorf("cannot install %s: %v", dest, err)
 	}

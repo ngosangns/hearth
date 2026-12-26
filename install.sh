@@ -79,7 +79,7 @@ install() {
 
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/$name-install.XXXXXX")"
   stage=""
-  trap 'rm -rf "$tmp" ${stage:+"$stage"}' EXIT
+  trap cleanup EXIT
   curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" || die "cannot download SHA256SUMS of $tag"
 
   # Download and check everything before installing anything.
@@ -120,6 +120,15 @@ install() {
     *":$HOME/.local/bin:"*) ;;
     *) echo "add ~/.local/bin to your PATH to run $name" ;;
   esac
+}
+
+# Stopped between moving the old app aside and moving the new one in: put the
+# old one back before its folder goes.
+cleanup() {
+  if [ -n "$stage" ] && [ -e "$stage/old.app" ] && [ ! -e "$app" ]; then
+    mv "$stage/old.app" "$app" || { echo "the old app is in $stage" >&2; stage=""; }
+  fi
+  rm -rf "$tmp" ${stage:+"$stage"}
 }
 
 place() {

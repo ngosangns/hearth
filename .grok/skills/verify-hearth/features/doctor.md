@@ -1,6 +1,6 @@
 # Doctor
 
-`doctor` checks the host tools the daemon expects and validates the catalog in the resolved root. A missing tool fails the command. The service rows do not change.
+`doctor` checks the host tools the daemon expects and validates the catalog in the resolved root. A missing tool fails the command, except `docker` or `tailscale` in a project that mentions neither. The service rows do not change.
 
 ## Sub-features
 
@@ -19,7 +19,7 @@ Preconditions:
 - The temp root contains a loadable `hearth.yaml`. The exit-job catalog is enough.
 - The daemon for that root may be up or down. `doctor` does not require it.
 
-- **Tools.** Run `hearth --root "$ROOT" doctor --json`. Exit code 0 when every check is ok. The body has `ok` true and a `checks` array whose names include `platform`, `docker`, `tailscale`, `nc`, `ps`, and `sh`.
+- **Tools.** Run `hearth --root "$ROOT" doctor --json`. Exit code 0 when every check with `required` true is ok. The body has `ok` true and a `checks` array whose names include `platform`, `docker`, `tailscale`, `nc`, `ps`, and `sh`.
 - **Missing catalog.** Run `hearth --root "$EMPTY" doctor --json` on an empty directory. Exit code is non-zero. Stdout is an `error` object. No daemon is running afterward for that empty directory.
 
 ## Gotchas

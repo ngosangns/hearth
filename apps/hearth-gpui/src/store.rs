@@ -39,7 +39,13 @@ pub fn default_path() -> PathBuf {
 pub fn load(path: &Path) -> Result<Vec<Workspace>, String> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        // A link whose target is away (a disk that is not mounted) is not an empty list.
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && fs::symlink_metadata(path).is_err() =>
+        {
+            return Ok(Vec::new());
+        }
         Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
     };
     if text.trim().is_empty() {
@@ -49,7 +55,29 @@ pub fn load(path: &Path) -> Result<Vec<Workspace>, String> {
         .map_err(|error| format!("{} could not be read: {error}", path.display()))
 }
 
-pub fn save(path: &Path, rows: &[Workspace]) -> Result<(), String> {
+/// Held from reading the list to replacing it, so two windows that change it at
+/// the same moment both keep their change. The lock is on a file beside the
+/// list, because the list itself is replaced.
+fn lock(path: &Path) -> Result<fs::File, String> {
+    let fail = |error: std::io::Error| format!("Cannot save {}: {error}", path.display());
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(fail)?;
+    }
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(target.with_extension("json.lock"))
+        .map_err(fail)?;
+    match file.lock() {
+        // Some network disks have no locks. Saving still beats refusing there.
+        Err(error) if error.kind() != std::io::ErrorKind::Unsupported => Err(fail(error)),
+        _ => Ok(file),
+    }
+}
+
+fn save(path: &Path, rows: &[Workspace]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|error| format!("Cannot save {}: {error}", path.display()))?;
@@ -57,7 +85,24 @@ pub fn save(path: &Path, rows: &[Workspace]) -> Result<(), String> {
     let data = serde_json::to_vec_pretty(rows).map_err(|error| error.to_string())?;
     let mut file = data;
     file.push(b'\n');
-    fs::write(path, file).map_err(|_| format!("Cannot save {}", path.display()))
+    // Replace the file in one step, so a crash cannot leave half a list. A
+    // linked list is replaced where it points, not at the link.
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let staged = target.with_extension(format!("json.{}", std::process::id()));
+    let write = || -> std::io::Result<()> {
+        fs::write(&staged, file)?;
+        if let Ok(old) = fs::metadata(&target) {
+            fs::set_permissions(&staged, old.permissions())?;
+        }
+        // On the disk before it replaces the old list, or a power cut can leave
+        // an empty file, which reads as an empty list.
+        fs::File::open(&staged)?.sync_all()?;
+        fs::rename(&staged, &target)
+    };
+    write().map_err(|_| {
+        let _ = fs::remove_file(&staged);
+        format!("Cannot save {}", path.display())
+    })
 }
 
 pub fn add(
@@ -69,8 +114,14 @@ pub fn add(
     if !Path::new(&folder).is_dir() {
         return Err(format!("Folder does not exist: {folder}"));
     }
-    if let Some(row) = rows.iter().find(|row| row.path == folder) {
-        return Ok((row.clone(), false));
+    // Every change starts from the file, not from what this window last read:
+    // another window may have saved since, and an unreadable file stays as is.
+    let _lock = lock(path)?;
+    let mut fresh = load(path)?;
+    if let Some(row) = fresh.iter().find(|row| row.path == folder) {
+        let row = row.clone();
+        *rows = fresh;
+        return Ok((row, false));
     }
     let record = Workspace {
         id: new_id(),
@@ -78,37 +129,31 @@ pub fn add(
         trusted: false,
         added_at: added_now(),
     };
-    rows.push(record.clone());
-    if let Err(error) = save(path, rows) {
-        rows.pop();
-        return Err(error);
-    }
+    fresh.push(record.clone());
+    save(path, &fresh)?;
+    *rows = fresh;
     Ok((record, true))
 }
 
-pub fn trust(path: &Path, rows: &mut [Workspace], id: &str) -> Result<(), String> {
-    let index = rows
-        .iter()
-        .position(|row| row.id == id)
-        .ok_or_else(|| "Workspace not found.".to_string())?;
-    let previous = rows[index].trusted;
-    rows[index].trusted = true;
-    if let Err(error) = save(path, rows) {
-        rows[index].trusted = previous;
-        return Err(error);
-    }
+pub fn trust(path: &Path, rows: &mut Vec<Workspace>, id: &str) -> Result<(), String> {
+    let _lock = lock(path)?;
+    let mut fresh = load(path)?;
+    fresh
+        .iter_mut()
+        .find(|row| row.id == id)
+        .ok_or_else(|| "Workspace not found.".to_string())?
+        .trusted = true;
+    save(path, &fresh)?;
+    *rows = fresh;
     Ok(())
 }
 
 pub fn remove(path: &Path, rows: &mut Vec<Workspace>, id: &str) -> Result<(), String> {
-    let Some(index) = rows.iter().position(|row| row.id == id) else {
-        return Ok(());
-    };
-    let removed = rows.remove(index);
-    if let Err(error) = save(path, rows) {
-        rows.insert(index, removed);
-        return Err(error);
-    }
+    let _lock = lock(path)?;
+    let mut fresh = load(path)?;
+    fresh.retain(|row| row.id != id);
+    save(path, &fresh)?;
+    *rows = fresh;
     Ok(())
 }
 
@@ -219,5 +264,99 @@ mod tests {
         remove(&file, &mut rows, &row.id).unwrap();
         assert!(load(&file).unwrap().is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn temp_list(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("hearth-store-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (one, two) = (dir.join("one"), dir.join("two"));
+        fs::create_dir_all(&one).unwrap();
+        fs::create_dir_all(&two).unwrap();
+        (dir.join("workspaces.json"), one, two)
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_is_never_overwritten() {
+        let (file, one, _) = temp_list("broken");
+        let broken = "[{\"id\": \"1\", \"path\": \"/work\", ";
+        fs::write(&file, broken).unwrap();
+        // What the window holds after failing to read the file: nothing.
+        let mut rows = Vec::new();
+        assert!(add(&file, &mut rows, one.to_str().unwrap()).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), broken);
+        assert!(rows.is_empty());
+        let _ = fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    #[test]
+    fn a_change_keeps_what_another_window_saved() {
+        let (file, one, two) = temp_list("two-windows");
+        let (mut first, mut second) = (Vec::new(), Vec::new());
+        let (kept, _) = add(&file, &mut first, one.to_str().unwrap()).unwrap();
+        let (other, _) = add(&file, &mut second, two.to_str().unwrap()).unwrap();
+        assert_eq!(
+            load(&file).unwrap().len(),
+            2,
+            "the second add lost the first"
+        );
+        // The first window has not reread the list; it must not drop the other row.
+        trust(&file, &mut first, &kept.id).unwrap();
+        assert_eq!(load(&file).unwrap().len(), 2);
+        remove(&file, &mut second, &other.id).unwrap();
+        let left = load(&file).unwrap();
+        assert_eq!(left.len(), 1);
+        assert!(left[0].trusted, "a stale window took the trust back");
+        let _ = fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    #[test]
+    fn windows_changing_the_list_together_lose_nothing() {
+        let (file, one, _) = temp_list("together");
+        let base = one.parent().unwrap().to_path_buf();
+        let threads: Vec<_> = (0..8)
+            .map(|index| {
+                let (file, folder) = (file.clone(), base.join(format!("folder-{index}")));
+                fs::create_dir_all(&folder).unwrap();
+                std::thread::spawn(move || {
+                    let mut rows = Vec::new();
+                    for step in 0..10 {
+                        let inner = folder.join(step.to_string());
+                        fs::create_dir_all(&inner).unwrap();
+                        add(&file, &mut rows, inner.to_str().unwrap()).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert_eq!(load(&file).unwrap().len(), 80);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_list_on_a_disk_that_is_away_is_not_replaced() {
+        let (file, one, _) = temp_list("away");
+        let target = file.with_file_name("not-mounted").join("list.json");
+        std::os::unix::fs::symlink(&target, &file).unwrap();
+        let mut rows = Vec::new();
+        assert!(load(&file).is_err());
+        assert!(add(&file, &mut rows, one.to_str().unwrap()).is_err());
+        assert_eq!(fs::read_link(&file).unwrap(), target);
+        let _ = fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    #[test]
+    fn a_private_list_stays_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let (file, one, _) = temp_list("private");
+        fs::write(&file, "[]").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        add(&file, &mut Vec::new(), one.to_str().unwrap()).unwrap();
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let _ = fs::remove_dir_all(file.parent().unwrap());
     }
 }

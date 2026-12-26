@@ -99,7 +99,7 @@ func TestNeedsConfirmBeforeAnyDaemon(t *testing.T) {
 	assertJSONError(t, "manager stop", code, ExitNeedsConfirm, "needs-confirm", outLines, errLines)
 
 	code, outLines, errLines = runCatalog(t, root, cat, "manager", "stop")
-	if code != ExitNeedsConfirm || len(outLines) != 0 || len(errLines) != 1 || strings.HasPrefix(errLines[0], "hearth:") {
+	if code != ExitNeedsConfirm || len(outLines) != 0 || len(errLines) != 2 || errLines[1] != "hint: pass --yes" || strings.HasPrefix(errLines[0], "hearth:") {
 		t.Fatalf("text stop: %d out=%v err=%v", code, outLines, errLines)
 	}
 	if !strings.Contains(errLines[0], "stopping the daemon") {

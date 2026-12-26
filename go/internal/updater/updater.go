@@ -267,11 +267,11 @@ func runWith(
 	// Last look at the link. The swap is next, and a rotated file is put back when this check
 	// or the swap fails.
 	if err := ensureLinkUnchanged(env.layout.link, inode); err != nil {
-		undoRotation(partial, finalPath, previousFile, sameVersion)
+		undoRotation(finalPath, previousFile, sameVersion)
 		return fail(out, errOut, flags.json, report, err.Error())
 	}
 	if _, err := publishLink(env.layout, finalPath); err != nil {
-		undoRotation(partial, finalPath, previousFile, sameVersion)
+		undoRotation(finalPath, previousFile, sameVersion)
 		return fail(out, errOut, flags.json, report, err.Error())
 	}
 	// The command was `hearthd` through 0.17.0. A successful install drops that symlink

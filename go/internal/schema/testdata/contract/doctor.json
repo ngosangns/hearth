@@ -1,1 +1,1 @@
-{"ok":true,"checks":[{"name":"docker","ok":true,"detail":"found"}],"unresolvedProfiles":[]}
+{"ok":true,"checks":[{"name":"docker","ok":true,"required":true,"detail":"found"}],"unresolvedProfiles":[]}

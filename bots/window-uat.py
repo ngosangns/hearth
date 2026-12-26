@@ -46,6 +46,9 @@ services:
   chatter:
     run: { shell: "i=0; while [ $i -lt 1500 ]; do i=$((i+1)); echo \\\"$i INFO Đang xử lý yêu cầu của học viên, thời gian phản hồi 12ms\\\"; done; printf '\\\\033[31mERROR\\\\033[0m Không kết nối được cơ sở dữ liệu\\\\n'; exec sleep 600" }
     readiness: { kind: process }
+  máy-chủ:
+    run: { shell: "echo đã-khởi-động; exec sleep 600" }
+    readiness: { kind: process }
   broken:
     run: { shell: "echo it-broke; sleep 2; exit 1" }
     readiness: { kind: process }
@@ -129,7 +132,7 @@ def check(name, fn):
 
 def first_paint():
     s = settled(screen="workspaces")
-    assert s["services"] == 5, s
+    assert s["services"] == 6, s
     assert cli("manager", "status").returncode == 3, "a daemon was started before any selection"
     shot("first-paint")
 
@@ -137,20 +140,20 @@ def first_paint():
 def select_trusted():
     assert send("workspace", index=0)["ok"]
     # selecting only discovers; the stopped services come from hearth.yaml
-    settled(services=5)
+    settled(services=6)
     assert cli("manager", "status").returncode == 3, "selecting a workspace started a daemon"
     shot("trusted-workspace-daemon-stopped")
 
 
 def running_services():
     assert cli("manager", "ensure").returncode == 0
-    for service in ("web", "job", "chatter"):
+    for service in ("web", "job", "chatter", "máy-chủ"):
         assert cli("start", service, "--wait").returncode == 0, service
     cli("start", "broken", "--wait")
     assert send("workspace", index=0)["ok"]
     wait("rows", lambda: '"failed"' in cli("status", "--json").stdout)
     time.sleep(2)
-    settled(services=5)
+    settled(services=6)
     shot("services-running-succeeded-failed")
 
 
@@ -299,7 +302,7 @@ def untrusted_workspace():
 
 def stopped_daemon_stays_stopped():
     assert send("workspace", index=0)["ok"]
-    settled(services=5)
+    settled(services=6)
     assert cli("manager", "stop", "--yes").returncode == 0
     time.sleep(6)
     assert cli("manager", "status").returncode == 3, "a refresh restarted a stopped daemon"
@@ -310,10 +313,10 @@ def every_width():
     """The board, the log and the overlays hold their layout from the minimum
     window to a wide one, not only at the default size."""
     assert send("workspace", index=0)["ok"]
-    settled(services=5)
+    settled(services=6)
     height, bad = 480, []
     send("nav")
-    for width in (640, 719, 790, 900, 1099, 1100, 1300, 1440, 1600, 2000):
+    for width in (640, 719, 768, 790, 900, 1099, 1100, 1280, 1300, 1440, 1600, 2000):
         assert send("resize", width=width, height=height)["ok"]
         time.sleep(0.3)
         shot(f"board-{width}")
@@ -352,7 +355,7 @@ def themes():
         mode = "light" if light else "dark"
         assert send("theme", light=light)["ok"]
         assert send("workspace", index=0)["ok"]
-        settled(services=5)
+        settled(services=6)
         for width, height in ((640, 480), (900, 640), (1440, 900)):
             send("resize", width=width, height=height)
             send("nav")
@@ -387,10 +390,10 @@ def at(name):
     return found["x"], found["y"]
 
 
-def web_state():
+def web_state(service="web"):
     rows = json.loads(cli("status", "--json").stdout)["services"]
     return next(row["actualState"] if "actualState" in row else row["state"]
-                for row in rows if row["serviceId"] == "web")
+                for row in rows if row["serviceId"] == service)
 
 
 def clicks():
@@ -398,7 +401,7 @@ def clicks():
     jump control, a dialog, a failure's close button, a tooltip and a toast."""
     assert send("resize", width=1440, height=900)["ok"]
     assert send("workspace", index=0)["ok"]
-    settled(services=5)
+    settled(services=6)
     assert cli("manager", "ensure").returncode == 0
     for service in ("web", "chatter"):
         assert cli("start", service, "--wait").returncode == 0, service
@@ -462,23 +465,92 @@ def clicks():
     shot("forgotten-toast")
 
 
+def keyboard_only():
+    """A stopped service is started from the palette without the pointer."""
+    assert send("workspace", index=0)["ok"]
+    settled(services=6)
+    assert cli("manager", "ensure").returncode == 0
+    assert cli("stop", "web", "--wait").returncode == 0
+    wait("stopped", lambda: web_state() == "stopped" and not state()["busy"])
+    time.sleep(2)
+    assert send("key", key="cmd-k")["ok"]
+    wait("palette", lambda: state()["palette"])
+    time.sleep(0.4)
+    for letter in "web":
+        assert send("key", key=letter)["ok"]
+    time.sleep(0.6)
+    shot("palette-search-web")
+    assert send("key", key="enter")["ok"]
+    time.sleep(2)
+    shot("after-keyboard-choice")
+    wait("web started from the keyboard", lambda: web_state() != "stopped")
+    # Tab reaches the buttons in a service row, and Enter presses them. From the
+    # top, web's own Stop is the 15th, after the first group's three buttons.
+    wait("web is up", lambda: web_state() != "stopped" and not state()["busy"])
+    click(at("row:web")[0], at("row:web")[1])
+    time.sleep(0.6)
+    for _ in range(15):
+        assert send("key", key="tab")["ok"]
+        time.sleep(0.1)
+    shot("keyboard-focus-row-stop")
+    assert send("key", key="enter")["ok"]
+    wait("web stopped from its row by keyboard", lambda: web_state() == "stopped")
+    # A restart also passes through stopped: it has to stay there.
+    time.sleep(3)
+    wait("idle", lambda: not state()["busy"])
+    assert web_state() == "stopped", "web came back: that was not its Stop button"
+    assert web_state("chatter") != "stopped", "another service was stopped too"
+
+
+def start_window():
+    global window
+    sock.unlink(missing_ok=True)
+    window = subprocess.Popen([args.window], env=env, cwd=base,
+                              stdout=open(out / "window.log", "a"), stderr=subprocess.STDOUT)
+    deadline = time.time() + 40
+    while not sock.exists():
+        assert window.poll() is None and time.time() < deadline, "the window did not open its socket"
+        time.sleep(0.2)
+
+
+def stop_window():
+    if window and window.poll() is None:
+        window.terminate()
+        try:
+            window.wait(10)
+        except subprocess.TimeoutExpired:
+            window.kill()
+
+
+def broken_workspace_file():
+    """A list that cannot be read is reported at startup and left alone."""
+    saved = workspaces.read_text()
+    broken = saved[: len(saved) // 2]
+    stop_window()
+    workspaces.write_text(broken)
+    try:
+        start_window()
+        wait("a warning about the file", lambda: state()["failures"])
+        time.sleep(0.6)
+        shot("broken-workspace-file")
+        assert workspaces.read_text() == broken, "the window rewrote a file it could not read"
+    finally:
+        workspaces.write_text(saved)
+
+
 def ours():
     rows = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines()
     return [r for r in rows if len(r.split()) > 1 and r.split()[1] == str(hearth)]
 
 
 try:
-    window = subprocess.Popen([args.window], env=env, cwd=base,
-                              stdout=open(out / "window.log", "w"), stderr=subprocess.STDOUT)
-    deadline = time.time() + 40
-    while not sock.exists():
-        assert window.poll() is None and time.time() < deadline, "the window did not open its socket"
-        time.sleep(0.2)
+    start_window()
     for name, fn in [
         ("first paint starts no daemon", first_paint),
         ("stopped workspace lists its services", select_trusted),
         ("running, succeeded and failed rows", running_services),
         ("service log opens", log_of("web")),
+        ("log of a service with a Vietnamese name", log_of("máy-chủ")),
         ("failed service log opens", log_of("broken")),
         ("group fold and the command palette", fold_and_keys),
         ("log follow, history, a kept failure and escape", log_follow_and_history),
@@ -491,15 +563,12 @@ try:
         ("stopped daemon stays stopped", stopped_daemon_stays_stopped),
         ("layout from 640 to 2000 wide", every_width),
         ("clicks, tooltip, scroll, dialogs and a kept failure", clicks),
+        ("start a service with the keyboard alone", keyboard_only),
+        ("a broken workspace file is reported and kept", broken_workspace_file),
     ]:
         check(name, fn)
 finally:
-    if window and window.poll() is None:
-        window.terminate()
-        try:
-            window.wait(10)
-        except subprocess.TimeoutExpired:
-            window.kill()
+    stop_window()
     for root in (project, untrusted):
         cli("manager", "stop", "--yes", root=root)
     # smp has no project catalog for `manager stop`; the install above started it.
@@ -515,6 +584,9 @@ finally:
     for row in left:
         os.kill(int(row.split()[0]), signal.SIGTERM)
     checks.append(("quitting leaves no hearth process", "FAIL" if left else "PASS", "; ".join(left)))
+    said = (out / "window.log").read_text(errors="replace")
+    noisy = [line for line in said.splitlines() if "panic" in line.lower() or "error" in line.lower()]
+    checks.append(("the window printed no panic or error", "FAIL" if noisy else "PASS", "; ".join(noisy[:5])))
     shutil.rmtree(base, ignore_errors=True)
     (out / "checks.json").write_text(json.dumps([{"name": n, "status": s, "detail": d} for n, s, d in checks], indent=2))
     (out / "index.html").write_text("<!doctype html><meta charset=utf-8><title>hearth window UAT</title>" + "".join(

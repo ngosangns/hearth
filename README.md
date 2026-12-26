@@ -99,7 +99,7 @@ Commands that need a catalog read `hearth.yaml` / `.yml` / `.json` from the root
 | `urls [target] [--json]` | live URLs |
 | `events --follow --json` | stream daemon changes as newline-delimited JSON |
 | `operation get\|watch <id> [--json]` | inspect one operation |
-| `doctor [--json]` | checks the platform (macOS or Linux) and that `docker`, `tailscale`, `nc`, `ps`, `sh` resolve, then validates the catalog |
+| `doctor [--json]` | checks the platform (macOS or Linux) and that `nc`, `ps`, `sh` resolve, and `docker` and `tailscale` when the project mentions them (otherwise a missing one is listed as `unused`), then validates the catalog |
 | `cleanup` | remove a stale lock no live daemon owns |
 | `manager ensure\|restart [--json] [--mask] [--reveal]` | find or start the daemon and print its connection. The bearer token is masked unless `--reveal`. A client that needs the token for direct HTTP+SSE must pass `--reveal`. `--mask` is accepted and changes nothing. Together with `--reveal` it is a usage error. `restart` leaves services running |
 | `manager status\|stop\|reload [--json] [--yes]` | daemon lifecycle. `reload` re-reads the catalog. `stop` needs `--yes` off a TTY. `--reveal` and `--mask` are usage errors |
@@ -216,6 +216,9 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for how the daemon, the CLI, and the wind
 Shared services are specified in [docs/shared-services.md](docs/shared-services.md).
 
 ## Release
+
+`task release -- X.Y.Z`, once `CHANGELOG.md` on `main` has a `## X.Y.Z` section. It runs the Publish
+workflow (`VERSION`, CI, tag, draft release), then builds the window app here and publishes both.
 
 The version string is the repo-root `VERSION` file (stamped into the binary with
 `-ldflags "-X main.version=..."`). Pushing a `v*.*.*` tag runs CI

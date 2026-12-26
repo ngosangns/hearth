@@ -83,6 +83,9 @@ runs:
           fi
           gh release upload "$RELEASE_TAG" "hearth-${RELEASE_TAG}" SHA256SUMS --clobber
         else
+          # The changelog section of this version, above GitHub's list of changes.
+          notes="$(mktemp)"
+          awk -v v="## ${RELEASE_TAG#v}" '$0 == v { on = 1; next } /^## / { on = 0 } on' ../CHANGELOG.md > "$notes"
           gh release create "$RELEASE_TAG" "hearth-${RELEASE_TAG}" SHA256SUMS \
-            --draft --title "$RELEASE_TAG" --generate-notes --verify-tag
+            --draft --title "$RELEASE_TAG" --notes-file "$notes" --generate-notes --verify-tag
         fi
