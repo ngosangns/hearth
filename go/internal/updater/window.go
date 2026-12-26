@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	"golang.org/x/mod/semver"
 )
@@ -148,6 +149,17 @@ func replaceWindow(ctx context.Context, transport ReleaseTransport, bundle strin
 	return nil
 }
 
+// removeOldStages deletes the stage folders of updates that were killed. One
+// younger than a day may belong to an update that is still running.
+func removeOldStages(bundle string) {
+	found, _ := filepath.Glob(filepath.Join(filepath.Dir(bundle), "."+windowName+"-update-*"))
+	for _, stage := range found {
+		if st, err := os.Lstat(stage); err == nil && st.IsDir() && time.Since(st.ModTime()) > 24*time.Hour {
+			_ = os.RemoveAll(stage)
+		}
+	}
+}
+
 // finishWindow ends a run whose command is at the latest release or about to be
 // told about it: it reports or updates the app and prints the result.
 func finishWindow(ctx context.Context, env updateEnv, flags updateFlags, transport ReleaseTransport, document string, r report, human string, out, errOut io.Writer) int {
@@ -155,6 +167,10 @@ func finishWindow(ctx context.Context, env updateEnv, flags updateFlags, transpo
 	installed, ok := installedWindow(bundle)
 	if !ok {
 		return succeed(out, errOut, flags.json, r, human+"\n"+windowHint)
+	}
+	// Only with a good app in place: before that a stage may hold the only one.
+	if !flags.check {
+		removeOldStages(bundle)
 	}
 	version := *r.latest
 	asset, err := findWindowAsset(document, version)

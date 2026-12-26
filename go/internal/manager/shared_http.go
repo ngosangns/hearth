@@ -375,11 +375,39 @@ func (m *HearthManager) postSharedRemove(w http.ResponseWriter, r *http.Request,
 		writeHTTPError(w, sharedErr(err))
 		return
 	}
-	installDir := instance.InstallDir(ctx.Root)
-	dataDir := instance.DataDir(ctx.Root)
-	_ = fileio.RemoveDirectory(installDir)
-	_ = fileio.RemoveDirectory(dataDir)
+	var failed []string
+	for _, dir := range []string{instance.InstallDir(ctx.Root), instance.DataDir(ctx.Root)} {
+		if folderOfAnother(ctx, dir) {
+			continue
+		}
+		if err := fileio.RemoveDirectory(dir); err != nil {
+			failed = append(failed, fmt.Sprintf("%s (%v)", dir, err))
+		}
+	}
+	if len(failed) > 0 {
+		writeHTTPError(w, newHTTPError(http.StatusInternalServerError, "delete_failed", fmt.Sprintf(
+			"%s is no longer registered, but not everything was deleted; delete by hand: %s", id, strings.Join(failed, ", "))))
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"removed": id})
+}
+
+// folderOfAnother reports whether dir is also a registered instance's folder.
+// Names that differ only in capitals share one on a Mac; versions up to 0.31.0
+// registered both.
+func folderOfAnother(ctx *shared.Context, dir string) bool {
+	mine, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	for _, other := range ctx.Registry.List() {
+		for _, theirs := range []string{other.InstallDir(ctx.Root), other.DataDir(ctx.Root)} {
+			if info, err := os.Stat(theirs); err == nil && os.SameFile(mine, info) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -412,6 +440,12 @@ func (m *HearthManager) syncCatalog(ctx *shared.Context) error {
 func registerInstance(ctx *shared.Context, id, name, version string, recipe shared.SharedRecipe) *ManagerHttpError {
 	unlockPorts := ctx.PortAllocationLock()
 	defer unlockPorts()
+	for _, i := range ctx.Registry.List() {
+		if other := i.ID(); other != id && strings.EqualFold(other, id) {
+			return newHTTPError(http.StatusConflict, "name_taken", fmt.Sprintf(
+				"%s differs only in capitals from the registered %s, and on a Mac the two would share a folder; use %s", id, other, other))
+		}
+	}
 	var ports []uint16
 	if len(recipe.Ports) > 0 {
 		// Pinned ports: the recipe IS its ports — nothing to probe, just a free

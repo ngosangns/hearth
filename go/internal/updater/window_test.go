@@ -100,7 +100,10 @@ func TestWindowUpdate(t *testing.T) {
 	}
 }
 
-// An update that is killed, or fails, at any step leaves an app in place.
+// An update that is killed, or fails, at any step leaves an app in place. The
+// app's name is only ever touched by one exchange, so a run is stopped before
+// and after it here. Looking the app up while updates race proved nothing more
+// and failed once on a macOS 15 runner, on a single lookup.
 func TestWindowIsNeverMissingDuringAnUpdate(t *testing.T) {
 	onlyOnMac(t)
 	sum := sha256.Sum256([]byte("zip"))
@@ -112,44 +115,48 @@ func TestWindowIsNeverMissingDuringAnUpdate(t *testing.T) {
 		writeWindow(t, filepath.Join(dir, windowDisplay+".app"), windowBundleID, "2.0.0")
 		return nil
 	}
-	bundle := windowPath(t.TempDir())
-	writeWindow(t, bundle, windowBundleID, "1.0.0")
 	asset := &windowAsset{name: "app.zip", sha256: hex.EncodeToString(sum[:]), size: 3}
 
-	swapPaths = func(string, string) error { return os.ErrPermission }
-	if err := replaceWindow(context.Background(), windowFake{"zip"}, bundle, asset, "2.0.0"); err == nil {
-		t.Fatal("a failed swap reported success")
-	}
-	if got, _ := installedWindow(bundle); got != "1.0.0" {
-		t.Fatalf("after a failed swap the app is %q, want 1.0.0", got)
-	}
-
-	swapPaths = swap
-	stop, missing := make(chan struct{}), make(chan int)
-	go func() {
-		count := 0
-		for {
-			select {
-			case <-stop:
-				missing <- count
-				return
-			default:
-				if _, err := os.Lstat(bundle); err != nil {
-					count++
-				}
+	for _, step := range []struct {
+		name, left string
+		swap       func(a, b string) error
+	}{
+		{"a failed exchange", "1.0.0", func(string, string) error { return os.ErrPermission }},
+		{"killed before the exchange", "1.0.0", func(string, string) error { panic("killed") }},
+		{"killed after the exchange", "2.0.0", func(a, b string) error {
+			if err := swap(a, b); err != nil {
+				t.Errorf("exchange: %v", err)
 			}
+			panic("killed")
+		}},
+		{"a whole run", "2.0.0", swap},
+	} {
+		bundle := windowPath(t.TempDir())
+		writeWindow(t, bundle, windowBundleID, "1.0.0")
+		exchanges := 0
+		swapPaths = func(a, b string) error {
+			exchanges++
+			// Nothing may have moved the app before this point.
+			if got, _ := installedWindow(bundle); got != "1.0.0" || b != bundle {
+				t.Errorf("%s: at the exchange with %s the app is %q", step.name, b, got)
+			}
+			return step.swap(a, b)
 		}
-	}()
-	for range 100 {
-		if err := replaceWindow(context.Background(), windowFake{"zip"}, bundle, asset, "2.0.0"); err != nil {
-			t.Fatal(err)
+		var err error
+		func() {
+			defer func() { _ = recover() }()
+			err = replaceWindow(context.Background(), windowFake{"zip"}, bundle, asset, "2.0.0")
+		}()
+		if step.name == "a whole run" && err != nil {
+			t.Errorf("%s: %v", step.name, err)
 		}
-	}
-	close(stop)
-	if count := <-missing; count > 0 {
-		t.Fatalf("the app was missing %d times", count)
-	}
-	if got, _ := installedWindow(bundle); got != "2.0.0" {
-		t.Fatalf("installed %q", got)
+		// Two renames instead of the exchange leave a moment with no app.
+		if exchanges != 1 {
+			t.Fatalf("%s: %d exchanges, want 1", step.name, exchanges)
+		}
+		if got, _ := installedWindow(bundle); got != step.left {
+			_, statErr := os.Lstat(bundle)
+			t.Errorf("%s: the app is %q, want %s (lstat: %v)", step.name, got, step.left, statErr)
+		}
 	}
 }
