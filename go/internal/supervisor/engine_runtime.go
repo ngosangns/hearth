@@ -826,7 +826,11 @@ func (s *ProcessSupervisor) stopUnowned(serviceID string, st *state.ServiceLifec
 	}
 	if command.DockerStopCommand == nil {
 		reason := "it is owned externally"
-		if st.ActualState == state.ActualExternallyOwned {
+		definition := definitionFor(s.host.Catalog(), serviceID)
+		external := definition != nil && definition.Ownership != nil && *definition.Ownership == catalog.OwnershipExternal
+		if st.ActualState == state.ActualFailed && !external && st.Error != nil {
+			reason = "it failed and has no process to stop (" + *st.Error + ")"
+		} else if st.ActualState == state.ActualExternallyOwned {
 			if st.Error != nil {
 				reason = *st.Error
 			} else {
