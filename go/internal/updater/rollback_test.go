@@ -55,10 +55,13 @@ func TestAnUpdateLeavesALinkThatChangedMeanwhile(t *testing.T) {
 	}
 	r := release("1.1.0")
 	r.during = func() {
-		if err := os.Remove(i.link); err != nil {
+		// Made beside and renamed over: remove-then-create can hand the new link
+		// the old inode on Linux.
+		next := i.link + ".next"
+		if err := os.Symlink(other, next); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(other, i.link); err != nil {
+		if err := os.Rename(next, i.link); err != nil {
 			t.Fatal(err)
 		}
 	}
