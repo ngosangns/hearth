@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -57,7 +58,7 @@ func (f faultIO) RemoveFile(path string) error {
 // the bytes it names only ever grow. An accepted append is in the current file.
 func TestModelLogStore(t *testing.T) {
 	const maxBytes = 64
-	for run := range 600 {
+	for run := range formalRuns(600) {
 		rng := rand.New(rand.NewSource(int64(run)))
 		directory := t.TempDir()
 		var countdown int
@@ -124,4 +125,12 @@ func TestModelLogStore(t *testing.T) {
 			}
 		}
 	}
+}
+
+// formalRuns is HEARTH_FORMAL_RUNS, for a longer search than the default.
+func formalRuns(runs int) int {
+	if n, err := strconv.Atoi(os.Getenv("HEARTH_FORMAL_RUNS")); err == nil && n > 0 {
+		return n
+	}
+	return runs
 }

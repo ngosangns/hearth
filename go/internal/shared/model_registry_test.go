@@ -3,7 +3,9 @@ package shared
 import (
 	"errors"
 	"math/rand"
+	"os"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/ngosangns/hearth/go/internal/fileio"
@@ -28,7 +30,7 @@ func (f failingWrites) WriteFile(path, content string) error {
 func TestModelRegistry(t *testing.T) {
 	ids := []string{"db@1", "db@2", "cache@1"}
 	projects := []string{"p1", "p2", "p3"}
-	for run := range 60 {
+	for run := range formalRuns(60) {
 		rng := rand.New(rand.NewSource(int64(run)))
 		root := t.TempDir()
 		fail := false
@@ -104,4 +106,12 @@ func TestModelRegistry(t *testing.T) {
 			}
 		}
 	}
+}
+
+// formalRuns is HEARTH_FORMAL_RUNS, for a longer search than the default.
+func formalRuns(runs int) int {
+	if n, err := strconv.Atoi(os.Getenv("HEARTH_FORMAL_RUNS")); err == nil && n > 0 {
+		return n
+	}
+	return runs
 }
