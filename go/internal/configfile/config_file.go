@@ -4,6 +4,8 @@
 package configfile
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math/bits"
 	"os"
@@ -73,6 +75,10 @@ func LoadCatalogFromFile(path, root string) (*LoadedCatalog, error) {
 	var raw any
 	if isYAML {
 		raw, err = omap.ParseYAML(string(data))
+	} else if !json.Valid(data) {
+		// The ordered parser reads one value and stops, which would drop
+		// whatever follows a stray brace.
+		err = errors.New("not one valid JSON value")
 	} else {
 		raw, err = omap.ParseJSON(string(data))
 	}
