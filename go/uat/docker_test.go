@@ -227,25 +227,27 @@ func TestDockerStartFailureIsReported(t *testing.T) {
 	s.ok("logs cache", "image not found")
 }
 
+// A tailnet service is a task that asks tailscale to serve something and
+// exits; it is ready while tailscale serves, and stopped by its stop command.
 func TestTailnetReadinessAndURLs(t *testing.T) {
 	s := newSandbox(t, "")
 	state, _ := fakeTools(s)
-	s.write("hearth.yaml", `version: 1
+	serving := filepath.Join(state, "serving")
+	s.write("hearth.yaml", fmt.Sprintf(`version: 1
 services:
   serve:
-    run: { shell: "exec sleep 600" }
+    run: { argv: [touch, %q] }
+    stop: { argv: [rm, -f, %q] }
     readiness: { kind: tailnet }
     urls:
       - { url: "https://{tailnetHost}/app", label: app }
-`)
-	s.ok("start serve")
-	time.Sleep(time.Second)
-	if got := s.state("serve"); got == "ready" {
-		t.Fatal("ready while tailscale serves nothing")
-	}
-	touch(t, filepath.Join(state, "serving"))
+`, serving, serving))
+	s.ok("start serve --wait")
 	s.waitState("serve", "ready")
 	s.ok("urls", "https://mac.tail1234.ts.net/app")
-	// Hearth does not own what tailscale serves, so it cannot stop it.
-	s.fails(5, "stop serve --wait", "owned externally")
+	s.ok("stop serve --wait")
+	s.waitState("serve", "stopped")
+	if _, err := os.Stat(serving); !os.IsNotExist(err) {
+		t.Fatalf("stopped, and tailscale still serves: %v", err)
+	}
 }
