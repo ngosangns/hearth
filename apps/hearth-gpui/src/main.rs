@@ -1877,15 +1877,26 @@ impl HearthWindow {
         self.log_refreshing = false;
         self.log_loading = false;
         match fetched {
-            LogFetch::Same => self.log_error = None,
+            // The periodic read found no new bytes: the frame is already current.
+            LogFetch::Same => {
+                if self.log_error.take().is_some() {
+                    cx.notify();
+                }
+                return;
+            }
             LogFetch::Exhausted => self.no_older_lines(cx),
             LogFetch::Failed(message) => {
+                let changed = self.log_error.as_deref() != Some(message.as_str());
                 self.log_error = Some(message);
                 self.log.view.update(cx, |view, _| view.retry_earlier());
+                if !changed {
+                    return;
+                }
             }
             LogFetch::Page(page) => {
                 self.log_error = None;
                 self.apply_page(page, cx);
+                return;
             }
         }
         cx.notify();
@@ -1991,8 +2002,10 @@ impl HearthWindow {
             if self.board_pending {
                 return None;
             }
-            let counts = count_services(&self.services, &self.catalog.disabled, self.hide_disabled);
-            return Some(workspace_status_text(self.daemon_up, &counts));
+            return Some(workspace_status_text(
+                self.daemon_up,
+                &self.board_cache.counts,
+            ));
         }
         let path = self.workspaces.get(index)?.path.clone();
         let board = self.boards.get(root_key(&path))?;

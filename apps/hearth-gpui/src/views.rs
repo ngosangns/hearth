@@ -873,10 +873,8 @@ impl HearthWindow {
         }
         let root = self.root();
         let mut body = v_flex().w_full().gap_1();
-        let sections = self.board_cache.sections.clone();
-        for (section_index, section) in sections.iter().enumerate() {
-            let title = section.title.clone();
-            let folded = self.collapsed.contains(&title);
+        for (section_index, section) in self.board_cache.sections.iter().enumerate() {
+            let folded = self.collapsed.contains(section.title.as_str());
             body = body.child(self.group_header(section_index, section, folded, cx));
             if folded {
                 continue;
@@ -1015,7 +1013,7 @@ impl HearthWindow {
         let service = &self.services[index];
         let id = service.id.clone();
         let disabled = self.board_cache.disabled.contains(&id);
-        let shown = row_state(&service.state, &id, &self.inflight, root).to_string();
+        let shown = row_state(&service.state, &id, &self.inflight, root);
         let marked = row_marked(&id, &self.inflight, root);
         let locked = action_blocked(&self.inflight, &[&id], false, root);
         let selected = self.selected_service == Some(index);
@@ -1058,7 +1056,7 @@ impl HearthWindow {
         let state = if disabled {
             Tag::secondary().small().child("disabled")
         } else {
-            tag(state_tone(&shown), cx).child(state_label(&shown).to_string())
+            tag(state_tone(shown), cx).child(state_label(shown).to_string())
         };
         let line = h_flex()
             .w_full()
