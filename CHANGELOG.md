@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.32.1
+
+- **Changed:** the window no longer repaints the log when a periodic read finds no new bytes, and each frame reuses the cached service counts and section order instead of recounting and copying them. With the log open or many services listed, it does less work per frame and stays lighter on the CPU.
+
 ## 0.32.0
 
 - **Changed:** `stop` on a failed service with no process of its own now succeeds: the service is `stopped` and no longer wanted, so nothing restarts it. A program hearth does not own on its port is named and left running.
