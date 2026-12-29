@@ -37,6 +37,41 @@ pub fn default_path() -> PathBuf {
         .join("workspaces.json")
 }
 
+/// The list for `machine`: each one has its own file here, so a folder there
+/// never mixes with a folder of this Mac.
+pub fn file_for(machine: Option<&ns_ui::Machine>) -> PathBuf {
+    let file = default_path();
+    match machine {
+        None => file,
+        Some(machine) => file
+            .with_file_name("machines")
+            .join(format!("{}.json", machine.name().replace('/', "_"))),
+    }
+}
+
+/// Adds folders of another machine that the list does not have. A folder
+/// trusted there is trusted here; the other way needs the user's word.
+pub fn import(path: &Path, found: &[(String, bool)]) -> Result<Vec<Workspace>, String> {
+    let _lock = lock(path)?;
+    let mut rows = load(path)?;
+    let before = rows.clone();
+    for (folder, trusted) in found {
+        match rows.iter_mut().find(|row| row.path == *folder) {
+            Some(row) => row.trusted |= trusted,
+            None => rows.push(Workspace {
+                id: new_id(),
+                path: folder.clone(),
+                trusted: *trusted,
+                added_at: added_now(),
+            }),
+        }
+    }
+    if rows != before {
+        save(path, &rows)?;
+    }
+    Ok(rows)
+}
+
 pub fn load(path: &Path) -> Result<Vec<Workspace>, String> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,

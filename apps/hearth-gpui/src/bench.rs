@@ -84,6 +84,7 @@ fn build_workspace_board(workspace: usize) -> Board {
         daemon_note: String::new(),
         note: String::new(),
         stamp: Some(1),
+        runtime: Default::default(),
     }
 }
 
@@ -634,6 +635,7 @@ fn board_cache_matches_the_per_frame_reference_on_edge_cases() {
         daemon_note: String::new(),
         note: String::new(),
         stamp: None,
+        runtime: Default::default(),
     };
     assert_board_cache_matches_reference(&empty, true);
     assert_board_cache_matches_reference(&empty, false);
@@ -660,6 +662,7 @@ fn board_cache_matches_the_per_frame_reference_on_edge_cases() {
         daemon_note: String::new(),
         note: String::new(),
         stamp: None,
+        runtime: Default::default(),
     };
     assert_board_cache_matches_reference(&all_disabled, true);
     assert_board_cache_matches_reference(&all_disabled, false);
@@ -735,6 +738,7 @@ fn board_cache_matches_the_per_frame_reference_on_edge_cases() {
         daemon_note: String::new(),
         note: String::new(),
         stamp: None,
+        runtime: Default::default(),
     };
     assert_board_cache_matches_reference(&grouped, true);
     assert_board_cache_matches_reference(&grouped, false);
