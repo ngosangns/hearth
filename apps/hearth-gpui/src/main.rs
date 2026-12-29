@@ -18,7 +18,7 @@ mod store;
 mod views;
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2748,13 +2748,11 @@ fn stream_daemon_events(
     }
     let mut gate = EventGate::default();
     let mut receiver_gone = false;
-    for line in BufReader::new(stdout).lines() {
+    let mut reader = BufReader::new(stdout);
+    while let Some(line) = read_event(&mut reader) {
         if shared.stop.load(Ordering::Relaxed) {
             break;
         }
-        let Ok(line) = line else {
-            break;
-        };
         if gate.accept(&line) && sender.send(()).is_err() {
             receiver_gone = true;
             break;
@@ -2766,6 +2764,18 @@ fn stream_daemon_events(
         let _ = child.wait();
     }
     !(receiver_gone || shared.stop.load(Ordering::Relaxed))
+}
+
+/// One line of the stream. None at its end, or past the limit: a line without
+/// an end from another machine must not fill this one's memory.
+fn read_event(reader: &mut impl BufRead) -> Option<String> {
+    const LIMIT: u64 = 16 * 1024 * 1024;
+    let mut line = Vec::new();
+    let read = reader.by_ref().take(LIMIT).read_until(b'\n', &mut line);
+    if read.ok()? == 0 || line.len() as u64 == LIMIT {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&line).trim_end().to_string())
 }
 
 /// Edge-triggers daemon-unavailable notifications: the follow stream repeats
@@ -4365,8 +4375,8 @@ mod service_action_tests {
         action_blocked, action_label, action_target, affected_ids, board_status, busy_status,
         clear_applied, count_services, daemon_dot_tone, daemon_tooltip, event_invalidates_board,
         failure_notice, inflight, instance_marked, instance_state, parse_service_command,
-        remove_job, row_marked, row_state, scope_text, service_shows_stop, state_label, state_tone,
-        stopping_service_ids, workspace_root_changed, workspace_status_text,
+        read_event, remove_job, row_marked, row_state, scope_text, service_shows_stop, state_label,
+        state_tone, stopping_service_ids, workspace_root_changed, workspace_status_text,
     };
 
     #[test]
@@ -4401,6 +4411,16 @@ mod service_action_tests {
     fn gated(lines: &[&str]) -> usize {
         let mut gate = EventGate::default();
         lines.iter().filter(|line| gate.accept(line)).count()
+    }
+
+    #[test]
+    fn an_event_line_without_an_end_stops_the_reader() {
+        let mut endless = std::io::BufReader::new(std::io::repeat(b'x'));
+        assert_eq!(read_event(&mut endless), None);
+        let mut two = std::io::BufReader::new(&b"one\ntwo"[..]);
+        assert_eq!(read_event(&mut two).as_deref(), Some("one"));
+        assert_eq!(read_event(&mut two).as_deref(), Some("two"));
+        assert_eq!(read_event(&mut two), None);
     }
 
     #[test]
