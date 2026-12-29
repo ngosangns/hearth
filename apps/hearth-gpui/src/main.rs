@@ -18,9 +18,9 @@ mod store;
 mod views;
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read as _};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command as ProcessCommand, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -39,6 +39,7 @@ use gpui_kit::component::command::CommandState;
 use gpui_kit::component::notification::Notification;
 use logbuf::{LogFetch, LogPage};
 use logpane::LogPane;
+use ns_ui::{Machine, on_machine};
 use serde::Deserialize;
 use serde_json::Value;
 use store::Workspace;
@@ -188,6 +189,8 @@ struct Board {
     daemon_note: String,
     note: String,
     stamp: Option<u64>,
+    /// Where this workspace's daemon keeps its logs.
+    runtime: PathBuf,
 }
 
 /// Derived board data the workspace render path reads every frame: service
@@ -392,6 +395,11 @@ struct HearthWindow {
     daemon_up: bool,
     port: Option<u64>,
     daemon_note: String,
+    /// The machine this window works on, for its whole life. None is this Mac.
+    machine: Option<Machine>,
+    machines: Entity<ns_ui::MachinePicker>,
+    /// Where the open workspace's daemon keeps its logs, as its board said.
+    runtime: PathBuf,
     pane: Pane,
     recipes: Vec<(String, String)>,
     instances: Vec<Instance>,
@@ -484,6 +492,18 @@ struct HearthWindow {
 
 impl HearthWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new_on(None, window, cx)
+    }
+
+    fn new_on(machine: Option<Machine>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let this = cx.weak_entity();
+        let picker = ns_ui::MachinePicker::new(REMOTE, machine.clone(), window, {
+            move |machine, window, cx| {
+                if this.update(cx, Self::may_leave).unwrap_or(false) {
+                    open_machine(machine, window, cx);
+                }
+            }
+        });
         let light = read_flag(LIGHT_KEY);
         if light {
             ns_ui::set_light(true);
@@ -497,7 +517,7 @@ impl HearthWindow {
                 |this: &mut Self, _, _: &ns_ui::NeedsEarlier, cx| this.load_earlier(cx),
             ),
         ];
-        let file = store::default_path();
+        let file = store::file_for(machine.as_ref());
         let (workspaces, load_error) = match store::load(&file) {
             Ok(rows) => (rows, None),
             Err(error) => (Vec::new(), Some(error)),
@@ -514,6 +534,9 @@ impl HearthWindow {
             daemon_up: false,
             port: None,
             daemon_note: String::new(),
+            machine,
+            machines: cx.new(|_| picker),
+            runtime: PathBuf::new(),
             pane: Pane::Workspaces,
             recipes: Vec::new(),
             instances: Vec::new(),
@@ -594,7 +617,73 @@ impl HearthWindow {
         // own file cursor watcher. Every listed workspace gets a watcher, not
         // just the selected one.
         view.sync_watches(cx);
+        view.import_workspaces(cx);
         view
+    }
+
+    /// Another machine may open unless a command is still running: its result
+    /// would have nowhere to go.
+    fn may_leave(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.inflight.is_empty() {
+            return true;
+        }
+        let running = summarise_jobs(&self.inflight);
+        self.warning(format!("Wait for this first: {running}"), cx);
+        false
+    }
+
+    /// Lists the folders Hearth already knows on the other machine.
+    fn import_workspaces(&mut self, cx: &mut Context<Self>) {
+        let Some(machine) = self.machine.clone() else {
+            return;
+        };
+        let file = self.file.clone();
+        self.busy = true;
+        self.note = format!("Reading the workspaces on {machine}");
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_spawn(async move {
+                    let args = ["workspaces", "list", "--json"];
+                    let listed = hearth(Some(&machine), None, &args);
+                    if !listed.ok {
+                        return Err(failure_message(&listed.stdout, &listed.text()));
+                    }
+                    store::import(&file, &parse_workspaces(&listed.stdout))
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                this.note.clear();
+                match read {
+                    Ok(rows) => {
+                        this.workspaces = rows;
+                        if this.selected.is_none() && !this.workspaces.is_empty() {
+                            this.selected = Some(0);
+                            this.board_pending = true;
+                        }
+                        this.reload(cx);
+                    }
+                    Err(error) => this.warning(error, cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The path as shown. `~` is this Mac's home, so another machine's stays whole.
+    fn shown_path(&self, path: &str) -> String {
+        if self.machine.is_some() {
+            path.to_string()
+        } else {
+            ns_ui::display_path(path)
+        }
+    }
+
+    /// `" on box"` in a confirmation, or nothing for this Mac.
+    fn there(&self) -> String {
+        on_machine(self.machine.as_ref())
     }
 
     fn root(&self) -> Option<String> {
@@ -743,6 +832,7 @@ impl HearthWindow {
         }
         let previous_stamp = self.catalog_stamps.previous(&path);
         let root_key = path.clone();
+        let machine = self.machine.clone();
         self.busy = true;
         // Keep "Starting shop…" on screen until this read replaces those rows.
         // Another group's mark stays put.
@@ -753,10 +843,11 @@ impl HearthWindow {
         cx.spawn(async move |this, cx| {
             let board = cx
                 .background_spawn(async move {
-                    let mut board = load_board(&path);
+                    let machine = machine.as_ref();
+                    let mut board = load_board(machine, &path);
                     if board.daemon_up && should_reload_catalog(previous_stamp, board.stamp) {
-                        let reloaded = hearth(Some(&path), &["manager", "reload"]);
-                        board = load_board(&path);
+                        let reloaded = hearth(machine, Some(&path), &["manager", "reload"]);
+                        board = load_board(machine, &path);
                         if !reloaded.ok && board.note.is_empty() {
                             board.note = reloaded.text();
                         }
@@ -818,8 +909,11 @@ impl HearthWindow {
         }
         self.busy = true;
         cx.notify();
+        let machine = self.machine.clone();
         cx.spawn(async move |this, cx| {
-            let loaded = cx.background_spawn(async { load_shared_board() }).await;
+            let loaded = cx
+                .background_spawn(async move { load_shared_board(machine.as_ref()) })
+                .await;
             this.update(cx, |this, cx| {
                 // A newer shared read owns the board. This result is stale.
                 if this.shared_generation != generation {
@@ -952,6 +1046,7 @@ impl HearthWindow {
         self.daemon_up = board.daemon_up;
         self.port = board.port;
         self.daemon_note = board.daemon_note;
+        self.runtime = board.runtime;
         self.board_pending = false;
     }
 
@@ -967,7 +1062,7 @@ impl HearthWindow {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let report = cx
-                .background_spawn(async { hearth(None, &["update", "--check", "--json"]) })
+                .background_spawn(async { hearth(None, None, &["update", "--check", "--json"]) })
                 .await;
             this.update(cx, |this, cx| {
                 this.busy = false;
@@ -988,7 +1083,7 @@ impl HearthWindow {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let report = cx
-                .background_spawn(async { hearth(None, &["update", "--json"]) })
+                .background_spawn(async { hearth(None, None, &["update", "--json"]) })
                 .await;
             this.update(cx, |this, cx| {
                 this.busy = false;
@@ -1011,9 +1106,17 @@ impl HearthWindow {
         pending: Pending,
         cx: &mut Context<Self>,
     ) {
+        // Every question names the machine it is about. Only the update of
+        // this app is always about this Mac.
+        let title = match title.strip_suffix('?') {
+            Some(question) if !matches!(pending, Pending::InstallUpdate) => {
+                format!("{question}{}?", self.there())
+            }
+            _ => title.to_string(),
+        };
         self.dialogs.push_back(DialogRequest {
             destructive,
-            title: title.into(),
+            title,
             message: message.trim().to_string(),
             confirm: confirm.into(),
             pending,
@@ -1076,17 +1179,19 @@ impl HearthWindow {
                 let id2 = id.clone();
                 let mut flight = inflight("restart", &id, Vec::new(), false);
                 flight.shared = true;
+                let machine = self.machine.clone();
                 self.run_job(
                     Some(flight),
                     move || {
-                        let stop = hearth(None, &["shared", "stop", &id, "--json"]);
+                        let machine = machine.as_ref();
+                        let stop = hearth(machine, None, &["shared", "stop", &id, "--json"]);
                         if !stop.ok {
                             return Report {
                                 ok: false,
                                 text: stop.text(),
                             };
                         }
-                        let start = hearth(None, &["shared", "start", &id2, "--json"]);
+                        let start = hearth(machine, None, &["shared", "start", &id2, "--json"]);
                         Report {
                             ok: start.ok,
                             text: if start.ok {
@@ -1103,11 +1208,12 @@ impl HearthWindow {
                 let mut flight = inflight("stop", &id, Vec::new(), false);
                 flight.shared = true;
                 flight.label = format!("Removing {id}…");
+                let machine = self.machine.clone();
                 self.run_job(
                     Some(flight),
                     move || {
                         let args = shared_remove_args(&id, force);
-                        let result = ns_ui::run_tool("hearth", &args);
+                        let result = ns_ui::run_tool_on(machine.as_ref(), "hearth", &args);
                         Report {
                             ok: result.ok,
                             text: if result.ok {
@@ -1181,7 +1287,7 @@ impl HearthWindow {
         let Some(row) = self.current() else {
             return;
         };
-        if !Path::new(&row.path).is_dir() {
+        if self.machine.is_none() && !Path::new(&row.path).is_dir() {
             self.warning("Folder does not exist.", cx);
             return;
         }
@@ -1190,10 +1296,11 @@ impl HearthWindow {
             return;
         }
         let name = ns_ui::path_name(&row.path);
-        let path = ns_ui::display_path(&row.path);
+        let path = self.shown_path(&row.path);
+        let there = self.there();
         self.ask_for(
             &format!("Trust {name}?"),
-            &format!("{path} will start a daemon that runs the commands in its hearth.yaml. Only trust a folder you wrote or reviewed."),
+            &format!("{path}{there} will start a daemon that runs the commands in its hearth.yaml. Only trust a folder you wrote or reviewed."),
             "Trust and Start",
             false,
             Pending::Trust,
@@ -1304,11 +1411,12 @@ impl HearthWindow {
             Vec::new()
         };
         let flight = inflight(verb, "daemon", ids, true);
+        let machine = self.machine.clone();
         self.run_job(
             Some(flight),
             move || {
                 let args = manager_args(verb);
-                let result = hearth(Some(&root), &args);
+                let result = hearth(machine.as_ref(), Some(&root), &args);
                 Report {
                     ok: result.ok,
                     text: if result.ok {
@@ -1417,13 +1525,18 @@ impl HearthWindow {
                 }
             })
             .collect();
-        if touches_shared(&expanded, &self.catalog.shared) {
+        let shared = touches_shared(&expanded, &self.catalog.shared);
+        // On another machine every stop asks: someone else may be using it.
+        if shared || self.machine.is_some() {
             let title = format!(
                 "{} {label}?",
                 if verb == "stop" { "Stop" } else { "Restart" }
             );
-            let message =
-                "This reaches a shared service. Other workspaces attached to it are affected.";
+            let message = if shared {
+                "This reaches a shared service. Other workspaces attached to it are affected."
+            } else {
+                "Anyone using it on that machine is cut off."
+            };
             let pending = if verb == "stop" {
                 Pending::StopServices(ids)
             } else {
@@ -1466,18 +1579,20 @@ impl HearthWindow {
             &self.services,
         );
         let flight = inflight(verb, &target, marked, false);
+        let machine = self.machine.clone();
         self.run_job(
             Some(flight),
-            move || run_targets(&root, verb, &ids, kill_unowned),
+            move || run_targets(machine.as_ref(), &root, verb, &ids, kill_unowned),
             cx,
         );
     }
 
     fn run_shared_owned(&mut self, flight: InFlight, args: Vec<String>, cx: &mut Context<Self>) {
+        let machine = self.machine.clone();
         self.run_job(
             Some(flight),
             move || {
-                let result = ns_ui::run_tool("hearth", &args);
+                let result = ns_ui::run_tool_on(machine.as_ref(), "hearth", &args);
                 Report {
                     ok: result.ok,
                     text: result.text(),
@@ -1610,7 +1725,11 @@ impl HearthWindow {
             return;
         };
         self.log_service = id.clone();
-        self.log_dir = logbuf::runtime_directory(Path::new(&root));
+        self.log_dir = if self.machine.is_some() {
+            self.runtime.clone()
+        } else {
+            logbuf::runtime_directory(Path::new(&root))
+        };
         self.log_shared = false;
         self.reset_log(cx);
         let epoch = self.bump_epoch();
@@ -1634,7 +1753,11 @@ impl HearthWindow {
         };
         let id = instance.id.clone();
         self.log_service = id.clone();
-        self.log_dir = logbuf::shared_runtime_directory();
+        self.log_dir = if self.machine.is_some() {
+            PathBuf::from("~/.hearth/shared/runtime-v1")
+        } else {
+            logbuf::shared_runtime_directory()
+        };
         self.log_shared = true;
         self.reset_log(cx);
         let epoch = self.bump_epoch();
@@ -1718,8 +1841,22 @@ impl HearthWindow {
         self.boards.retain(|root, _| listed.contains(root));
         self.board_loading.retain(|root| listed.contains(root));
         self.board_dirty.retain(|root| listed.contains(root));
+        // Over SSH each watcher holds a session of the one connection, and the
+        // server allows about ten. Only the open workspace is watched there.
+        let open = self.machine.is_some().then(|| self.root());
+        if let Some(open) = &open {
+            self.watchers.retain(|root, _| Some(root) == open.as_ref());
+            self.watch_ids.retain(|root, _| Some(root) == open.as_ref());
+        }
         for root in listed {
-            if !self.watchers.contains_key(&root) {
+            if open
+                .as_ref()
+                .is_some_and(|open| open.as_ref() != Some(&root))
+            {
+                if !self.boards.contains_key(&root) {
+                    self.refresh_board(root, cx);
+                }
+            } else if !self.watchers.contains_key(&root) {
                 self.watch_root(root, cx);
             }
         }
@@ -1730,8 +1867,10 @@ impl HearthWindow {
         self.next_watch += 1;
         self.watch_ids.insert(root.clone(), watch);
         let (sender, receiver) = mpsc::channel();
-        self.watchers
-            .insert(root.clone(), DaemonWatch::spawn(root.clone(), sender));
+        self.watchers.insert(
+            root.clone(),
+            DaemonWatch::spawn(self.machine.clone(), root.clone(), sender),
+        );
         cx.spawn(async move |this, cx| {
             loop {
                 #[cfg(feature = "devtools")]
@@ -1792,14 +1931,15 @@ impl HearthWindow {
             return;
         }
         self.board_loading.insert(root.clone());
+        let machine = self.machine.clone();
         cx.spawn(async move |this, cx| {
             let read_root = root.clone();
             let board = cx
-                .background_spawn(async move { load_board(&read_root) })
+                .background_spawn(async move { load_board(machine.as_ref(), &read_root) })
                 .await;
             this.update(cx, |this, cx| {
                 this.board_loading.remove(&root);
-                if !this.watchers.contains_key(&root) {
+                if !this.workspaces.iter().any(|row| row.path == root) {
                     return;
                 }
                 this.boards.insert(root.clone(), board);
@@ -1818,12 +1958,12 @@ impl HearthWindow {
     fn watch_log(&mut self, cx: &mut Context<Self>) {
         self.log_watch = self.log_watch.wrapping_add(1);
         let watch = self.log_watch;
+        // Each look at a remote log is an SSH command.
+        let every = Duration::from_millis(if self.machine.is_some() { 2000 } else { 500 });
         cx.spawn(async move |this, cx| {
             loop {
                 // A timer, not a sleeping pool thread.
-                cx.background_executor()
-                    .timer(Duration::from_millis(500))
-                    .await;
+                cx.background_executor().timer(every).await;
                 let keep = this.update(cx, |this, cx| {
                     #[cfg(feature = "devtools")]
                     if perf::driving() {
@@ -1847,12 +1987,17 @@ impl HearthWindow {
 
     fn spawn_log(&mut self, id: String, epoch: u64, kind: LogKind, cx: &mut Context<Self>) {
         let dir = self.log_dir.clone();
+        let machine = self.machine.clone();
         cx.spawn(async move |this, cx| {
             let fetched = cx
                 .background_spawn(async move {
                     let Some(path) = logbuf::service_log_path(&dir, &id) else {
                         return LogFetch::Failed("No log yet.".into());
                     };
+                    if let Some(machine) = &machine {
+                        let path = path.to_string_lossy();
+                        return logbuf::fetch_remote(machine, &path, &kind);
+                    }
                     match kind {
                         LogKind::Tail => logbuf::fetch_tail(&path, logbuf::LOG_PAGE),
                         LogKind::Earlier { origin, end } => {
@@ -1971,7 +2116,39 @@ impl HearthWindow {
         }
     }
 
+    /// Adds a typed folder once the other machine says it holds a catalog.
+    fn add_remote(&mut self, typed: String, cx: &mut Context<Self>) {
+        let Some(machine) = self.machine.clone() else {
+            return;
+        };
+        let file = self.file.clone();
+        cx.spawn(async move |this, cx| {
+            let added = cx
+                .background_spawn(async move {
+                    let folder = remote_folder(&machine, &typed)?;
+                    let rows = store::import(&file, &[(folder.clone(), false)])?;
+                    Ok::<_, String>((rows, folder))
+                })
+                .await;
+            this.update(cx, |this, cx| match added {
+                Ok((rows, folder)) => {
+                    this.workspaces = rows;
+                    if let Some(index) = this.workspaces.iter().position(|row| row.path == folder) {
+                        this.select_workspace(index, cx);
+                    }
+                }
+                Err(error) => this.warning(error, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
+        if self.machine.is_some() {
+            self.in_window(cx, views::open_remote_folder);
+            return;
+        }
         let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
@@ -2377,21 +2554,28 @@ fn target_args(verb: &str, id: &str, kill_unowned: bool) -> Vec<String> {
     args
 }
 
-fn hearth(root: Option<&str>, args: &[&str]) -> ns_ui::ToolResult {
+fn hearth(machine: Option<&Machine>, root: Option<&str>, args: &[&str]) -> ns_ui::ToolResult {
     let mut owned = Vec::new();
     if let Some(root) = root {
         owned.push("--root".into());
         owned.push(root.into());
     }
     owned.extend(args.iter().map(|arg| (*arg).to_string()));
-    ns_ui::run_tool("hearth", &owned)
+    ns_ui::run_tool_on(machine, "hearth", &owned)
 }
 
-fn run_targets(root: &str, verb: &str, ids: &[String], kill_unowned: bool) -> Report {
+fn run_targets(
+    machine: Option<&Machine>,
+    root: &str,
+    verb: &str,
+    ids: &[String],
+    kill_unowned: bool,
+) -> Report {
     let mut failed = Vec::new();
     for id in ids {
         let args = target_args(verb, id, kill_unowned);
         let result = hearth(
+            machine,
             Some(root),
             &args.iter().map(String::as_str).collect::<Vec<_>>(),
         );
@@ -2486,10 +2670,10 @@ impl WatchShared {
 }
 
 impl DaemonWatch {
-    fn spawn(root: String, sender: mpsc::Sender<()>) -> Self {
+    fn spawn(machine: Option<Machine>, root: String, sender: mpsc::Sender<()>) -> Self {
         let shared = Arc::new(WatchShared::default());
         let worker = shared.clone();
-        thread::spawn(move || watch_daemon_events(root, &worker, sender));
+        thread::spawn(move || watch_daemon_events(machine, root, &worker, sender));
         Self { shared }
     }
 }
@@ -2500,29 +2684,43 @@ impl Drop for DaemonWatch {
     }
 }
 
-fn watch_daemon_events(root: String, shared: &WatchShared, sender: mpsc::Sender<()>) {
+fn watch_daemon_events(
+    machine: Option<Machine>,
+    root: String,
+    shared: &WatchShared,
+    sender: mpsc::Sender<()>,
+) {
+    // A machine that sleeps should not be called twice a second.
+    let pause = Duration::from_millis(if machine.is_some() { 5000 } else { 500 });
     // `hearth events` only exits when killed, but a crash must not leave the
     // workspace dark: respawn until stopped or the receiver is gone.
     loop {
         if shared.stop.load(Ordering::Relaxed) {
             return;
         }
-        if !stream_daemon_events(&root, shared, &sender) {
+        if !stream_daemon_events(machine.as_ref(), &root, shared, &sender) {
             return;
         }
         if shared.stop.load(Ordering::Relaxed) {
             return;
         }
-        thread::sleep(Duration::from_millis(500));
+        thread::sleep(pause);
     }
 }
 
 /// Runs one `hearth events --follow` child to completion. False ends the whole
 /// watch (stop requested, poisoned lock, or the receiver is gone); true asks
 /// for a respawn.
-fn stream_daemon_events(root: &str, shared: &WatchShared, sender: &mpsc::Sender<()>) -> bool {
-    let mut command = ProcessCommand::new(ns_ui::tool_path("hearth"));
-    command.args(["--root", root, "events", "--follow", "--json"]);
+fn stream_daemon_events(
+    machine: Option<&Machine>,
+    root: &str,
+    shared: &WatchShared,
+    sender: &mpsc::Sender<()>,
+) -> bool {
+    let args = ["--root", root, "events", "--follow", "--json"].map(String::from);
+    let Ok(mut command) = ns_ui::follow_command(machine, "hearth", &args) else {
+        return false;
+    };
     command.stdout(Stdio::piped()).stderr(Stdio::null());
     let Ok(mut child) = command.spawn() else {
         return true;
@@ -2550,13 +2748,11 @@ fn stream_daemon_events(root: &str, shared: &WatchShared, sender: &mpsc::Sender<
     }
     let mut gate = EventGate::default();
     let mut receiver_gone = false;
-    for line in BufReader::new(stdout).lines() {
+    let mut reader = BufReader::new(stdout);
+    while let Some(line) = read_event(&mut reader) {
         if shared.stop.load(Ordering::Relaxed) {
             break;
         }
-        let Ok(line) = line else {
-            break;
-        };
         if gate.accept(&line) && sender.send(()).is_err() {
             receiver_gone = true;
             break;
@@ -2568,6 +2764,18 @@ fn stream_daemon_events(root: &str, shared: &WatchShared, sender: &mpsc::Sender<
         let _ = child.wait();
     }
     !(receiver_gone || shared.stop.load(Ordering::Relaxed))
+}
+
+/// One line of the stream. None at its end, or past the limit: a line without
+/// an end from another machine must not fill this one's memory.
+fn read_event(reader: &mut impl BufRead) -> Option<String> {
+    const LIMIT: u64 = 16 * 1024 * 1024;
+    let mut line = Vec::new();
+    let read = reader.by_ref().take(LIMIT).read_until(b'\n', &mut line);
+    if read.ok()? == 0 || line.len() as u64 == LIMIT {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&line).trim_end().to_string())
 }
 
 /// Edge-triggers daemon-unavailable notifications: the follow stream repeats
@@ -2641,13 +2849,18 @@ fn live_services(ok: bool, stdout: &str) -> Option<Vec<Service>> {
     Some(services)
 }
 
-fn load_board(root: &str) -> Board {
-    let status = hearth(Some(root), &["status", "--json"]);
-    let urls = hearth(Some(root), &["urls", "--json"]);
-    let manager = hearth(Some(root), &["manager", "status"]);
+fn load_board(machine: Option<&Machine>, root: &str) -> Board {
+    let status = hearth(machine, Some(root), &["status", "--json"]);
+    let urls = hearth(machine, Some(root), &["urls", "--json"]);
+    let manager = hearth(machine, Some(root), &["manager", "status"]);
     let catalog_text = ["hearth.yaml", "hearth.yml"]
         .iter()
-        .find_map(|name| std::fs::read_to_string(Path::new(root).join(name)).ok())
+        .find_map(|name| match machine {
+            None => std::fs::read_to_string(Path::new(root).join(name)).ok(),
+            Some(machine) => ns_ui::read_remote(machine, &format!("{root}/{name}"), 1 << 20)
+                .ok()
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+        })
         .unwrap_or_default();
     let catalog = catalog::parse_catalog(&catalog_text);
     let (services, note) = match live_services(status.ok, &status.stdout) {
@@ -2683,8 +2896,20 @@ fn load_board(root: &str) -> Board {
         port,
         daemon_note,
         note,
-        stamp: catalog_stamp(root),
+        stamp: match machine {
+            None => catalog_stamp(root),
+            Some(_) => text_stamp(&catalog_text),
+        },
+        runtime: logbuf::runtime_in(&catalog_text, Path::new(root)),
     }
+}
+
+/// The other machine's catalog changed when its text did.
+fn text_stamp(text: &str) -> Option<u64> {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    (!text.is_empty()).then(|| hasher.finish())
 }
 
 fn catalog_stamp(root: &str) -> Option<u64> {
@@ -2709,11 +2934,20 @@ struct SharedBoard {
     catalog_error: Option<String>,
 }
 
-fn load_shared_board() -> SharedBoard {
-    // `shared list` masks catalog secrets unless `--reveal`.
-    let list = hearth(None, &["shared", "list", "--json", "--reveal"]);
-    let installed = hearth(None, &shared_installed_args());
-    let status = hearth(None, &shared_status_args());
+fn load_shared_board(machine: Option<&Machine>) -> SharedBoard {
+    // `shared list` masks catalog secrets unless `--reveal`. Another machine's
+    // secrets stay there: without the flag they arrive masked.
+    let read = |args: &[&str]| {
+        let args: Vec<&str> = args
+            .iter()
+            .copied()
+            .filter(|arg| machine.is_none() || *arg != "--reveal")
+            .collect();
+        hearth(machine, None, &args)
+    };
+    let list = read(&["shared", "list", "--json", "--reveal"]);
+    let installed = read(&shared_installed_args());
+    let status = read(&shared_status_args());
     let mut instances = parse_instances(&installed.stdout);
     // `installed` is the local registry and still answers when smp is down.
     // `status` is the live view. A non-zero exit ("smp is not running") leaves
@@ -3511,6 +3745,62 @@ fn scope_text(workspace: &str, counts: &Counts) -> String {
     text
 }
 
+/// `hearth workspaces list --json` on another machine: folders and their trust.
+fn parse_workspaces(text: &str) -> Vec<(String, bool)> {
+    let value: Value = serde_json::from_str(text).unwrap_or_default();
+    let rows = value["workspaces"].as_array().cloned().unwrap_or_default();
+    rows.iter()
+        .filter_map(|row| Some((row["path"].as_str()?.to_string(), row["trusted"] == true)))
+        .filter(|(path, _)| path.starts_with('/'))
+        .collect()
+}
+
+/// The real path of a folder on `machine` that holds a `hearth.yaml`.
+fn remote_folder(machine: &Machine, typed: &str) -> Result<String, String> {
+    const FIND: &str = r#"case "$1" in
+"~") d=$HOME ;;
+"~/"*) d="$HOME/${1#??}" ;;
+/*) d=$1 ;;
+*) echo "Path must be an absolute folder." >&2; exit 1 ;;
+esac
+cd "$d" 2>/dev/null || { echo "Folder does not exist: $1" >&2; exit 1; }
+for f in hearth.yaml hearth.yml hearth.json; do [ -f "$f" ] && { pwd -P; exit 0; }; done
+echo "No hearth.yaml in $1" >&2; exit 1"#;
+    let out = ns_ui::remote_script(machine, FIND, &[typed.trim()])
+        .map_err(|error| format!("{error} ({machine})"))?;
+    let path = String::from_utf8_lossy(&out)
+        .trim_end_matches('\n')
+        .to_string();
+    if path.starts_with('/') && !path.contains(char::is_control) {
+        Ok(path)
+    } else {
+        Err(format!(
+            "{machine} answered with a path that cannot be used."
+        ))
+    }
+}
+
+/// What the picker asks of another machine. 0.32.0 is the oldest `hearth`
+/// this window was tested with over SSH.
+const REMOTE: ns_ui::RemoteTool = ns_ui::RemoteTool {
+    tool: "hearth",
+    least: "0.32.0",
+    text: |text| text,
+};
+
+/// Shows `machine` in the main window: a new view, so nothing of the old one
+/// can reach it.
+fn open_machine(machine: Option<Machine>, window: &mut Window, cx: &mut gpui::App) {
+    let title = ns_ui::window_title("Hearth");
+    window.set_window_title(&match &machine {
+        Some(machine) => format!("{title} — {machine}"),
+        None => title.to_string(),
+    });
+    ns_ui::replace_view(window, cx, |window, cx| {
+        HearthWindow::new_on(machine, window, cx)
+    });
+}
+
 fn main() {
     ns_ui::use_tint(ns_ui::Tint::Hearth);
     #[cfg(feature = "devtools")]
@@ -4085,8 +4375,8 @@ mod service_action_tests {
         action_blocked, action_label, action_target, affected_ids, board_status, busy_status,
         clear_applied, count_services, daemon_dot_tone, daemon_tooltip, event_invalidates_board,
         failure_notice, inflight, instance_marked, instance_state, parse_service_command,
-        remove_job, row_marked, row_state, scope_text, service_shows_stop, state_label, state_tone,
-        stopping_service_ids, workspace_root_changed, workspace_status_text,
+        read_event, remove_job, row_marked, row_state, scope_text, service_shows_stop, state_label,
+        state_tone, stopping_service_ids, workspace_root_changed, workspace_status_text,
     };
 
     #[test]
@@ -4121,6 +4411,16 @@ mod service_action_tests {
     fn gated(lines: &[&str]) -> usize {
         let mut gate = EventGate::default();
         lines.iter().filter(|line| gate.accept(line)).count()
+    }
+
+    #[test]
+    fn an_event_line_without_an_end_stops_the_reader() {
+        let mut endless = std::io::BufReader::new(std::io::repeat(b'x'));
+        assert_eq!(read_event(&mut endless), None);
+        let mut two = std::io::BufReader::new(&b"one\ntwo"[..]);
+        assert_eq!(read_event(&mut two).as_deref(), Some("one"));
+        assert_eq!(read_event(&mut two).as_deref(), Some("two"));
+        assert_eq!(read_event(&mut two), None);
     }
 
     #[test]
@@ -4307,6 +4607,7 @@ mod service_action_tests {
             daemon_note: String::new(),
             note: String::new(),
             stamp: None,
+            runtime: std::path::PathBuf::new(),
         };
         assert_eq!(
             board_status(&board, false),

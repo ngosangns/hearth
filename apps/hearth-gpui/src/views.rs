@@ -17,6 +17,7 @@ use gpui_kit::component::empty::{
     Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
 };
 use gpui_kit::component::group_box::{GroupBox, GroupBoxVariants as _};
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::link::Link;
 use gpui_kit::component::list::ListItem;
@@ -200,6 +201,43 @@ pub(crate) fn open_confirm(
             .on_close(move |_, _, cx| {
                 close.update(cx, |this, cx| this.dismiss_dialog(cx));
             })
+    });
+}
+
+/// Asks for a folder on the other machine. There is no file dialog for it.
+pub(crate) fn open_remote_folder(
+    this: &mut HearthWindow,
+    window: &mut Window,
+    cx: &mut Context<HearthWindow>,
+) {
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder("~/projects/app"));
+    let title = SharedString::from(format!("Add Folder{}", this.there()));
+    let focus = input.clone();
+    let entity = cx.entity();
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        let (entity, typed) = (entity.clone(), input.clone());
+        dialog
+            .title(title.clone())
+            .description(
+                v_flex()
+                    .gap_2()
+                    .child("The folder that holds hearth.yaml on that machine.")
+                    .child(Input::new(&input)),
+            )
+            .button_props(
+                DialogButtonProps::default()
+                    .ok_text("Add")
+                    .ok_variant(ButtonVariant::Primary)
+                    .show_cancel(true),
+            )
+            .on_ok(move |_, _, cx| {
+                let text = typed.read(cx).value().to_string();
+                entity.update(cx, |this, cx| this.add_remote(text, cx));
+                true
+            })
+    });
+    window.defer(cx, move |window, cx| {
+        focus.update(cx, |input, cx| input.focus(window, cx));
     });
 }
 
@@ -534,7 +572,13 @@ impl HearthWindow {
         Sidebar::new("sidebar")
             .collapsible(false)
             .w(px(width))
-            .header(tabs)
+            .header(
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(self.machines.clone())
+                    .child(tabs),
+            )
             .children(groups)
             .footer(footer)
     }
@@ -706,7 +750,7 @@ impl HearthWindow {
         let (title, toolbar, body) = if self.pane == Pane::Workspaces {
             let title = self
                 .root()
-                .map(|path| ns_ui::display_path(&path))
+                .map(|path| self.shown_path(&path))
                 .unwrap_or_else(|| "Hearth".into());
             let toolbar =
                 (!self.board_pending && self.current().is_some()).then(|| self.board_toolbar(cx));
@@ -1100,7 +1144,12 @@ impl HearthWindow {
             for &url_index in urls {
                 let url = &self.urls[url_index];
                 let target = url.url.clone();
-                let tip = SharedString::from(format!("Open {}", url.url));
+                let remote = self.machine.is_some();
+                let tip = SharedString::from(if remote {
+                    format!("Copy this address. It works{}.", self.there())
+                } else {
+                    format!("Open {}", url.url)
+                });
                 row = row.child(
                     h_flex()
                         .w_full()
@@ -1132,7 +1181,15 @@ impl HearthWindow {
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.selected_service = Some(index);
                                             this.open_log(cx);
-                                            ns_ui::open_url(&target);
+                                            // `localhost` there is not this Mac.
+                                            if remote {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    target.clone(),
+                                                ));
+                                                this.message("Copied the address.", cx);
+                                            } else {
+                                                ns_ui::open_url(&target);
+                                            }
                                         })),
                                 ),
                         ),
@@ -1579,7 +1636,7 @@ impl HearthWindow {
                     .w_full()
                     .text_xs()
                     .text_color(muted)
-                    .child(ns_ui::display_path(&attachment.root)),
+                    .child(self.shown_path(&attachment.root)),
             )
             .child(
                 h_flex()

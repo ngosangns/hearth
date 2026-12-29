@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Added:** the window works on your other machines. Pick one at the top of the sidebar to see services, start, stop and restart them, and read their logs there, through your own SSH setup and the `hearth` installed on it. Nothing is installed, no port is opened, and an unknown host key is refused.
+
 ## 0.32.1
 
 - **Changed:** the window no longer repaints the log when a periodic read finds no new bytes, and each frame reuses the cached service counts and section order instead of recounting and copying them. With the log open or many services listed, it does less work per frame and stays lighter on the CPU.

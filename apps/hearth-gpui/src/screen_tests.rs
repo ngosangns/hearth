@@ -22,6 +22,17 @@ if [ -f "$root/fake/$key.fail" ]; then cat "$root/fake/$key.fail" >&2; exit 1; f
 exit 0
 "#;
 
+/// Stands in for `ssh`: runs the remote command here, as the server's shell
+/// would. `offline` never answers.
+const FAKE_SSH: &str = r#"#!/bin/sh
+for last; do :; done
+case " $* " in
+*" -- offline "*) echo "ssh: connect to host offline port 22: Connection refused" >&2; exit 255 ;;
+*" -- box "*) echo "Welcome to box"; exec /bin/sh -c "$last" ;;
+esac
+exit 255
+"#;
+
 /// One fake HOME for the whole test binary: the window finds `hearth` and its
 /// preferences through HOME and PATH.
 fn home() -> &'static Path {
@@ -33,7 +44,11 @@ fn home() -> &'static Path {
         fs::create_dir_all(&bin).unwrap();
         fs::create_dir_all(home.join("fake")).unwrap();
         // No preference is read from or written to this machine.
-        for (name, script) in [("hearth", FAKE_HEARTH), ("defaults", "#!/bin/sh\nexit 1\n")] {
+        for (name, script) in [
+            ("hearth", FAKE_HEARTH),
+            ("ssh", FAKE_SSH),
+            ("defaults", "#!/bin/sh\nexit 1\n"),
+        ] {
             fs::write(bin.join(name), script).unwrap();
             fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
         }
@@ -46,6 +61,8 @@ fn home() -> &'static Path {
         unsafe {
             std::env::set_var("HOME", &home);
             std::env::set_var("PATH", path);
+            std::env::set_var("NS_SSH", bin.join("ssh"));
+            std::env::set_var("NS_MACHINES_FILE", home.join("machines.json"));
             std::env::remove_var("HEARTH_WORKSPACE_FILE");
         }
         home
@@ -573,7 +590,8 @@ fn shared_services_screen_and_commands(cx: &mut TestAppContext) {
     let changes = || -> Vec<String> {
         calls_in(home())
             .into_iter()
-            .filter(|c| !c.ends_with("--json --reveal"))
+            // Other tests of this binary ask `hearth` other things meanwhile.
+            .filter(|c| c.starts_with("shared ") && !c.ends_with("--json --reveal"))
             .collect()
     };
     let id = "redis@8".to_string();
@@ -723,4 +741,112 @@ fn the_keyboard_alone_stops_the_daemon(cx: &mut TestAppContext) {
     press(cx, "tab");
     press(cx, "enter");
     assert_eq!(folder.commands(), ["manager stop --yes"]);
+}
+
+/// The window on another machine: what it reads, what it asks, what it sends.
+#[gpui::test]
+fn another_machine_is_checked_named_and_kept_apart(cx: &mut TestAppContext) {
+    let folder = Folder::new("remote-shop");
+    fs::create_dir_all(folder.root.join(".hearth/runtime-v1/logs")).unwrap();
+    fs::write(
+        folder.root.join(".hearth/runtime-v1/logs/api.log"),
+        "first\nsecond\n",
+    )
+    .unwrap();
+    let known = format!(
+        r#"{{"workspaces":[{{"id":"r1","path":{:?},"trusted":true,"addedAt":""}}]}}"#,
+        folder.path()
+    );
+    fs::write(
+        home().join("fake").join(key("workspaces list --json")),
+        known,
+    )
+    .unwrap();
+    let version = home().join("fake").join(key("--version"));
+    fs::write(&version, "hearth 0.1.0\n").unwrap();
+
+    cx.update(gpui_kit::init);
+    let task = cx.update(|cx| ns_ui::open_main_window("Hearth", cx, HearthWindow::new));
+    cx.run_until_parked();
+    let (window, app) = cx.foreground_executor().block_test(task).expect("window");
+    let here = cx.read_entity(&app, |app, _| app.view.clone());
+    let cx = VisualTestContext::from_window(window, cx).into_mut();
+    let pick = |view: &Entity<HearthWindow>, name: &str, cx: &mut VisualTestContext| {
+        let machine = Machine::parse(name).unwrap();
+        act(view, cx, |view, cx| {
+            view.machines
+                .update(cx, |picker, cx| picker.pick(Some(machine), cx));
+        });
+    };
+
+    // A machine that is off, or whose hearth is too old, does not open.
+    pick(&here, "offline", cx);
+    assert_eq!(app.read_with(cx, |app, _| app.view.clone()), here);
+    cx.update(|window, cx| window.close_all_dialogs(cx));
+    pick(&here, "box", cx);
+    assert_eq!(app.read_with(cx, |app, _| app.view.clone()), here);
+    cx.update(|window, cx| window.close_all_dialogs(cx));
+
+    // Leaving waits for a running command.
+    fs::write(&version, "hearth 0.32.0\n").unwrap();
+    here.update(cx, |view, _| {
+        view.inflight
+            .push(inflight("start", "api", vec!["api".into()], false));
+    });
+    pick(&here, "box", cx);
+    assert_eq!(app.read_with(cx, |app, _| app.view.clone()), here);
+    assert!(failures(&here, cx)[0].contains("Wait for this first"));
+    here.update(cx, |view, _| view.inflight.clear());
+
+    pick(&here, "box", cx);
+    let there = app.read_with(cx, |app, _| app.view.clone());
+    assert_ne!(there, here);
+    assert_eq!(states(&there, cx).len(), 2);
+    assert_eq!(
+        there.read_with(cx, |view, _| view.root()),
+        Some(folder.path())
+    );
+
+    // Its log, read through the remote shell.
+    act(&there, cx, |view, cx| view.act_on_service("log", "api", cx));
+    let text = there.read_with(cx, |view, cx| view.log.view.read(cx).text(cx));
+    assert_eq!(text.trim_end(), "first\nsecond");
+
+    // Every stop asks, and names the machine. Nothing is sent before the yes.
+    act(&there, cx, |view, cx| {
+        view.request_service("stop", "api".into(), cx)
+    });
+    assert_eq!(asked(&there, cx), Some("Stop api on box?".into()));
+    assert_eq!(sent(&folder), Vec::<String>::new());
+    yes(&there, cx);
+    assert_eq!(sent(&folder), ["stop api"]);
+
+    // The two machines keep separate lists.
+    let box_list = store::file_for(Machine::parse("box").ok().as_ref());
+    assert!(box_list.ends_with("machines/box.json"));
+    assert_eq!(store::load(&box_list).unwrap().len(), 1);
+    assert_ne!(box_list, store::file_for(None));
+
+    // A folder is taken only when it holds a catalog there.
+    act(&there, cx, |view, cx| {
+        view.add_remote("/nowhere".into(), cx)
+    });
+    assert!(failures(&there, cx)[0].contains("Folder does not exist: /nowhere (box)"));
+    let odd = Folder::new("it's $(odd)");
+    act(&there, cx, |view, cx| view.add_remote(odd.path(), cx));
+    let root = there.read_with(cx, |view, _| view.root()).unwrap();
+    assert_eq!(
+        fs::canonicalize(root).unwrap(),
+        fs::canonicalize(&odd.root).unwrap()
+    );
+    assert!(!there.read_with(cx, |view, _| view.current().unwrap().trusted));
+}
+
+/// The lifecycle commands that reached the folder, without the event stream.
+fn sent(folder: &Folder) -> Vec<String> {
+    folder
+        .commands()
+        .into_iter()
+        .filter(|line| !line.starts_with("events"))
+        .collect()
 }

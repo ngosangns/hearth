@@ -9,6 +9,10 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use ns_ui::{Machine, RemoteFile};
+
+use crate::LogKind;
+
 pub const LOG_PAGE: u64 = 16 * 1024;
 const MAX_WINDOW: u64 = 1024 * 1024;
 const BACKSCAN: u64 = 4096;
@@ -68,11 +72,35 @@ pub fn service_log_path(runtime: &Path, service: &str) -> Option<PathBuf> {
     Some(runtime.join("logs").join(format!("{service}.log")))
 }
 
+/// The same three reads of a log on another machine.
+pub fn fetch_remote(machine: &Machine, path: &str, kind: &LogKind) -> LogFetch {
+    if matches!(kind, LogKind::Earlier { origin: 0, .. }) {
+        return LogFetch::Exhausted;
+    }
+    let mut file = match RemoteFile::open(machine, path) {
+        Ok(file) => file,
+        Err(error) if error.contains("is not on") => {
+            return LogFetch::Failed("No log yet.".into());
+        }
+        Err(error) => return LogFetch::Failed(error),
+    };
+    let len = file.size();
+    match *kind {
+        LogKind::Tail => tail_of(&mut file, len, LOG_PAGE),
+        LogKind::Earlier { origin, end } => earlier_of(&mut file, len, LOG_PAGE, origin, end),
+        LogKind::Refresh { origin, end } => refresh_of(&mut file, len, LOG_PAGE, origin, end),
+    }
+}
+
 pub fn fetch_tail(path: &Path, page: u64) -> LogFetch {
     let Ok((mut file, len)) = open_len(path) else {
         return LogFetch::Failed("No log yet.".into());
     };
-    page_from(&mut file, len, 0, len, page, true).unwrap_or_else(LogFetch::Failed)
+    tail_of(&mut file, len, page)
+}
+
+fn tail_of(file: &mut (impl Read + Seek), len: u64, page: u64) -> LogFetch {
+    page_from(file, len, 0, len, page, true).unwrap_or_else(LogFetch::Failed)
 }
 
 pub fn fetch_earlier(path: &Path, page: u64, origin: u64, end: u64) -> LogFetch {
@@ -82,11 +110,21 @@ pub fn fetch_earlier(path: &Path, page: u64, origin: u64, end: u64) -> LogFetch 
     let Ok((mut file, len)) = open_len(path) else {
         return LogFetch::Failed("No log yet.".into());
     };
+    earlier_of(&mut file, len, page, origin, end)
+}
+
+fn earlier_of(
+    file: &mut (impl Read + Seek),
+    len: u64,
+    page: u64,
+    origin: u64,
+    end: u64,
+) -> LogFetch {
     if len < end || origin > len {
-        return fetch_tail(path, page);
+        return tail_of(file, len, page);
     }
     let rough = origin.saturating_sub(page.max(1));
-    let new_origin = match line_start_at_or_before(&mut file, rough) {
+    let new_origin = match line_start_at_or_before(file, rough) {
         Ok(origin) => origin,
         Err(error) => return LogFetch::Failed(error),
     };
@@ -94,11 +132,11 @@ pub fn fetch_earlier(path: &Path, page: u64, origin: u64, end: u64) -> LogFetch 
     if new_origin >= origin || len - new_origin > MAX_WINDOW {
         return LogFetch::Exhausted;
     }
-    let inserted = match read_span(&mut file, new_origin, origin) {
+    let inserted = match read_span(file, new_origin, origin) {
         Ok(prefix) => inserted_lines(&String::from_utf8_lossy(&prefix)),
         Err(error) => return LogFetch::Failed(error),
     };
-    match page_from(&mut file, len, new_origin, len, page, false) {
+    match page_from(file, len, new_origin, len, page, false) {
         Ok(LogFetch::Page(mut page)) => {
             page.inserted = inserted;
             page.reset = false;
@@ -113,20 +151,34 @@ pub fn fetch_refresh(path: &Path, page: u64, origin: u64, end: u64) -> LogFetch 
     let Ok((mut file, len)) = open_len(path) else {
         return LogFetch::Failed("No log yet.".into());
     };
+    refresh_of(&mut file, len, page, origin, end)
+}
+
+fn refresh_of(
+    file: &mut (impl Read + Seek),
+    len: u64,
+    page: u64,
+    origin: u64,
+    end: u64,
+) -> LogFetch {
     if len < end || origin > len {
-        return fetch_tail(path, page);
+        return tail_of(file, len, page);
     }
     if len == end {
         return LogFetch::Same;
     }
     if len.saturating_sub(origin) > MAX_WINDOW {
-        return trim_window(&mut file, len, origin).unwrap_or_else(LogFetch::Failed);
+        return trim_window(file, len, origin).unwrap_or_else(LogFetch::Failed);
     }
-    page_from(&mut file, len, origin, len, page, false).unwrap_or_else(LogFetch::Failed)
+    page_from(file, len, origin, len, page, false).unwrap_or_else(LogFetch::Failed)
 }
 
 /// Keep the newest bytes once the loaded window would pass [`MAX_WINDOW`].
-fn trim_window(file: &mut File, len: u64, old_origin: u64) -> Result<LogFetch, String> {
+fn trim_window(
+    file: &mut (impl Read + Seek),
+    len: u64,
+    old_origin: u64,
+) -> Result<LogFetch, String> {
     let rough = len.saturating_sub(MAX_WINDOW);
     let new_origin = align_forward(file, rough, len)?.max(old_origin);
     let dropped = if new_origin > old_origin {
@@ -146,7 +198,7 @@ fn trim_window(file: &mut File, len: u64, old_origin: u64) -> Result<LogFetch, S
 }
 
 fn page_from(
-    file: &mut File,
+    file: &mut (impl Read + Seek),
     len: u64,
     requested: u64,
     end: u64,
@@ -203,6 +255,11 @@ pub fn runtime_directory(root: &Path) -> PathBuf {
         .iter()
         .find_map(|name| std::fs::read_to_string(root.join(name)).ok())
         .unwrap_or_default();
+    runtime_in(&yaml, root)
+}
+
+/// [`runtime_directory`] for a catalog already read.
+pub fn runtime_in(yaml: &str, root: &Path) -> PathBuf {
     for raw in yaml.lines() {
         if raw.starts_with([' ', '\t', '#']) {
             continue;
@@ -242,7 +299,7 @@ fn open_len(path: &Path) -> Result<(File, u64), String> {
     Ok((file, len))
 }
 
-fn read_span(file: &mut File, start: u64, end: u64) -> Result<Vec<u8>, String> {
+fn read_span(file: &mut (impl Read + Seek), start: u64, end: u64) -> Result<Vec<u8>, String> {
     if end < start {
         return Err("log window is out of range".into());
     }
@@ -260,7 +317,7 @@ fn read_span(file: &mut File, start: u64, end: u64) -> Result<Vec<u8>, String> {
 
 /// First byte of a line at or after `rough`. A cut through the middle of a
 /// line waits for the next newline so the pane does not open on a fragment.
-fn align_forward(file: &mut File, rough: u64, end: u64) -> Result<u64, String> {
+fn align_forward(file: &mut (impl Read + Seek), rough: u64, end: u64) -> Result<u64, String> {
     if rough == 0 || rough >= end {
         return Ok(rough.min(end));
     }
@@ -280,7 +337,7 @@ fn align_forward(file: &mut File, rough: u64, end: u64) -> Result<u64, String> {
 
 /// First byte of the line that contains `rough`, looking back at most
 /// [`BACKSCAN`] bytes. Reaching byte 0 means the file start.
-fn line_start_at_or_before(file: &mut File, rough: u64) -> Result<u64, String> {
+fn line_start_at_or_before(file: &mut (impl Read + Seek), rough: u64) -> Result<u64, String> {
     if rough == 0 {
         return Ok(0);
     }

@@ -186,6 +186,16 @@ task dev:clean     # delete the target-forge folder
 - Remove Forge: `rm -rf ~/.forge ~/.local/bin/forge`.
 - Do not copy a Forge-built binary over an installed app or CLI.
 
+### Other machines
+
+The picker at the top of the sidebar says which machine the window works on. It always starts on This Mac. **Add Machine…** takes an SSH alias or `user@host` and offers the aliases of `~/.ssh/config`.
+
+- It runs `/usr/bin/ssh` with your own config, keys, agent and known hosts. `ssh <machine>` must already work in Terminal without a password prompt, and its host key must be known: an unknown or changed key is refused, never accepted for you.
+- `hearth` 0.32.0 or newer must be installed there. A missing or older one is refused with a message; nothing is installed or copied.
+- There is no server, no open port and no stored password. The list of names is `~/Library/Application Support/ns-apps/machines.json`, shared by Hearth, Synca, Promptscope and GN Drive.
+- What works there: services with their state, start, stop and restart, logs, shared services, doctor, and adding a folder by its path. Every stop and restart asks first and names the machine.
+- What stays here: opening Finder or an editor. A service's URL is copied instead of opened, because it points at that machine. Shared-service secrets stay masked.
+
 ## Screenshots
 
 ![Service list and log pane for a demo project](docs/screenshots/hearth-1440.png)
