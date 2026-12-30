@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed:** the window's Shared page is titled `Shared`.
 - **Added:** the window works on your other machines. Pick one at the top of the sidebar to see services, start, stop and restart them, and read their logs there, through your own SSH setup and the `hearth` installed on it. Nothing is installed, no port is opened, and an unknown host key is refused.
 
 ## 0.32.1

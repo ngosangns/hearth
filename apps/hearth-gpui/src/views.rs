@@ -745,22 +745,26 @@ impl HearthWindow {
         groups
     }
 
+    /// The column title. Shared is machine-wide, so it never shows a workspace path.
+    pub(crate) fn page_title(&self) -> String {
+        if self.pane == Pane::Shared {
+            "Shared".into()
+        } else {
+            self.root()
+                .map(|path| self.shown_path(&path))
+                .unwrap_or_else(|| "Hearth".into())
+        }
+    }
+
     /// The board of the workspace, or the shared service selected.
     fn page(&mut self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
-        let (title, toolbar, body) = if self.pane == Pane::Workspaces {
-            let title = self
-                .root()
-                .map(|path| self.shown_path(&path))
-                .unwrap_or_else(|| "Hearth".into());
+        let title = self.page_title();
+        let (toolbar, body) = if self.pane == Pane::Workspaces {
             let toolbar =
                 (!self.board_pending && self.current().is_some()).then(|| self.board_toolbar(cx));
-            (title, toolbar, self.board_body(cx))
+            (toolbar, self.board_body(cx))
         } else {
-            (
-                "Shared services".into(),
-                Some(self.shared_toolbar(cx)),
-                self.shared_body(wide, cx),
-            )
+            (Some(self.shared_toolbar(cx)), self.shared_body(wide, cx))
         };
         let log_button = (!wide && self.pane == Pane::Workspaces && self.service_id().is_some())
             .then(|| {

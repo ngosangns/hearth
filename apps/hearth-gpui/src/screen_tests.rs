@@ -567,6 +567,25 @@ fn every_screen_draws_with_long_text(cx: &mut TestAppContext) {
     });
 }
 
+/// Shared is machine-wide, so its column title is Shared, not the open folder.
+#[gpui::test]
+fn the_shared_pane_titles_its_column_shared(cx: &mut TestAppContext) {
+    let folder = Folder::new("shared-title");
+    let (view, cx) = open(cx, &[(&folder, true)]);
+    let workspace_title = view.read_with(cx, |view, _| view.page_title());
+    assert!(
+        workspace_title.contains("shared-title"),
+        "{workspace_title}"
+    );
+    act(&view, cx, |view, cx| view.set_pane(Pane::Shared, cx));
+    assert_eq!(view.read_with(cx, |view, _| view.page_title()), "Shared");
+    act(&view, cx, |view, cx| view.set_pane(Pane::Workspaces, cx));
+    assert_eq!(
+        view.read_with(cx, |view, _| view.page_title()),
+        workspace_title
+    );
+}
+
 /// The shared pane reads the registry, and each command names its instance;
 /// removing one that projects use needs `--force`, only after a yes.
 #[gpui::test]
